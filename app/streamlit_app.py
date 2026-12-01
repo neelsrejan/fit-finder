@@ -39,7 +39,6 @@ from fit_finder.guide.client import (
 from fit_finder.guide.scenario import CASES, get_case, history_plain
 from fit_finder.guide.steps import STEPS, GuideState
 from fit_finder.tour.chrome import PRIMARY_KEY, accent_css, progress_caption
-from fit_finder.tour.gloss import beside
 from fit_finder.tour.notes import (
     connect_neon,
     fresh_session_id,
@@ -51,12 +50,16 @@ from fit_finder.tour.plain import (
     NOT_CLOSED,
     NOT_SAVED,
     POWER_BI_PARAGRAPH,
+    SHOW_CALL,
+    UNSAVED_VISIT,
     item_rows,
+    model_note,
     request_rows,
     review_banner,
     simulated_rows,
     size_story,
-    nudge_sentence,
+    training_line,
+    trust_sentence,
 )
 from fit_finder.tour.powerbi import HttpxTransport, describe, load_powerbi_settings
 from fit_finder.tour.weeks import (
@@ -71,6 +74,8 @@ from fit_finder.tour.weeks import (
     show_week,
     week_by_number,
 )
+
+_API_WAIT_SECONDS = 15.0
 
 _SECRET_NAMES = (
     "FIT_FINDER_PUBLIC_API_URL",
@@ -194,16 +199,31 @@ def _stepper(current: int) -> str:
 
 
 @st.cache_data(show_spinner=False)
-def _cached_walk(preset_id: str, size_key: str, backend: str, api_base: str) -> dict:
+def _cached_walk(preset_id: str, size_key: str, backend: str, api_base: str, timeout: float) -> dict:
     case = get_case(preset_id)
     size = None if size_key == "" else float(size_key)
-    return load_walkthrough(case, size_index=size, backend=backend, api_base=api_base)
+    return load_walkthrough(
+        case,
+        size_index=size,
+        backend=backend,
+        api_base=api_base,
+        timeout=timeout,
+    )
 
 
 def _walk(state: GuideState, backend: str) -> dict:
     api_base = configured_api_base()
     size_key = "" if state.size_index is None else str(state.size_index)
-    return _cached_walk(state.preset_id, size_key, backend, api_base)
+    return _cached_walk(state.preset_id, size_key, backend, api_base, _API_WAIT_SECONDS)
+
+
+def _loading(backend: str) -> str:
+    if backend == "synthetic":
+        return "Loading the practice set."
+    return (
+        "Reading the public reviews. "
+        f"If the free server is asleep, this stops within {int(_API_WAIT_SECONDS)} seconds and uses the saved copy."
+    )
 
 
 def _sidebar() -> None:
@@ -308,11 +328,8 @@ def _call(walk: dict) -> None:
     st.write(size_story(prediction, walk.get("recommendations") or []))
     st.plotly_chart(probability_figure(prediction), width="stretch", config={"displayModeBar": False})
     with st.expander("Technical details"):
-        st.caption(
-            f"Model name {prediction['model']}. "
-            f"Calibrated {prediction['calibrated']}. "
-            f"{prediction['size_note']}"
-        )
+        loss = walk["metrics"]["test"][walk["metrics"]["chosen_model"]]["log_loss"]
+        st.caption(model_note(float(loss)))
 
 
 def _similar(walk: dict) -> None:
@@ -333,18 +350,19 @@ def _quality(walk: dict) -> None:
     chosen = metrics["chosen_model"]
     test = metrics["test"][chosen]
     c1, c2 = st.columns(2)
-    c1.metric("How far the probabilities were", f'{test["log_loss"]:.4f}')
+    c1.metric("Average miss", f'{test["log_loss"]:.2f}')
     c2.metric("Share of reviews called correctly", f'{test["accuracy"]:.0%}')
     st.plotly_chart(logloss_figure(metrics), width="stretch", config={"displayModeBar": False})
-    st.caption(nudge_sentence())
+    st.caption(trust_sentence(walk.get("prediction")))
     st.caption("Lower bars are closer to the reviews. The darkest bar is the model this demo uses.")
     with st.expander("Technical details"):
-        st.dataframe(comparison_frame(metrics), width="stretch", hide_index=True)
+        details = comparison_frame(metrics)
+        st.dataframe(details, width="stretch", hide_index=True, height="content")
         if walk["backend"] == "synthetic":
             st.caption("The chart is the public-run check. The size call on this run is the practice fixture.")
         else:
             training = (walk.get("health") or {}).get("training_rows")
-            st.caption(f"Checked on reviews the model did not train on. Training rows {training}.")
+            st.caption(training_line(None if training is None else int(training)))
 
 
 def _simulated(walk: dict) -> None:
@@ -352,9 +370,10 @@ def _simulated(walk: dict) -> None:
     st.caption(
         f"Simulated shoppers, not store traffic. {int(walk['experiment']['n_shoppers']):,} shoppers."
     )
-    st.dataframe(simulated_rows(walk), width="stretch", hide_index=True)
+    rows = simulated_rows(walk)
+    st.dataframe(rows, width="stretch", hide_index=True, height="content")
     st.write(POWER_BI_PARAGRAPH)
-    st.markdown("[Power BI note](https://neelsrejan.github.io/fit-finder/powerbi/)")
+    st.markdown("[Why there is no public chart](https://neelsrejan.github.io/fit-finder/powerbi/)")
     if load_powerbi_settings().service_principal:
         found = describe(load_powerbi_settings(), HttpxTransport())
         for link in found.get("links") or []:
@@ -364,8 +383,9 @@ def _simulated(walk: dict) -> None:
 
 
 def _outcome(walk: dict) -> None:
-    st.write(size_story(walk.get("prediction"), walk.get("recommendations") or []))
-    st.caption(nudge_sentence())
+    prediction = walk.get("prediction")
+    st.write(size_story(prediction, walk.get("recommendations") or []))
+    st.caption(trust_sentence(prediction))
 
 
 _RENDER = {
@@ -456,13 +476,14 @@ def _explore(state: GuideState, backend: str) -> None:
                 size_index=float(st.session_state.explore_size),
                 backend=backend,
                 api_base=configured_api_base(),
+                timeout=_API_WAIT_SECONDS,
             )
         _call(walk)
         st.markdown("**Similar items for that size**")
         _similar(walk)
         if walk["backend"] == "api" and st.button("Record this demo view"):
             try:
-                recorded = post_demo_event(walk["api_base"], custom)
+                recorded = post_demo_event(walk["api_base"], custom, timeout=_API_WAIT_SECONDS)
                 st.session_state.event_note = f"Accepted event {recorded.get('event_id')}. This is a demo event, not store traffic."
             except Exception as exc:
                 st.session_state.event_note = redact(f"{type(exc).__name__}: {exc}")
@@ -470,7 +491,9 @@ def _explore(state: GuideState, backend: str) -> None:
             st.caption(st.session_state.event_note)
     elif view == "health":
         with st.spinner("Reading health…"):
-            walk = load_walkthrough(custom, backend=backend, api_base=configured_api_base())
+            walk = load_walkthrough(
+                custom, backend=backend, api_base=configured_api_base(), timeout=_API_WAIT_SECONDS
+            )
         health = walk["health"]
         c1, c2, c3 = st.columns(3)
         c1.metric("Model loaded", str(health.get("model_loaded")))
@@ -480,7 +503,9 @@ def _explore(state: GuideState, backend: str) -> None:
         st.caption("Health is summarized. The raw connection string is not on this page.")
     elif view == "limits":
         with st.spinner("Reading limits…"):
-            walk = load_walkthrough(custom, backend=backend, api_base=configured_api_base())
+            walk = load_walkthrough(
+                custom, backend=backend, api_base=configured_api_base(), timeout=_API_WAIT_SECONDS
+            )
         for key in ("hm_public", "power_bi_publish", "retailer_extension", "synthetic_fallback"):
             st.markdown(f"**{key}.** {walk['limits'].get(key, '')}")
     back, _rest = st.columns(2)
@@ -556,9 +581,6 @@ def _render_week(number: int, walk: dict, guide: GuideState) -> None:
         _size(walk)
         st.subheader("The size call")
         _call(walk)
-        loss = walk["metrics"]["test"][walk["metrics"]["chosen_model"]]["log_loss"]
-        number_text, gloss = beside(f"{loss:.4f}", "How far the probabilities were from the true word. Lower is better.")
-        st.caption(f"How far the probabilities were {number_text}. {gloss}")
     elif number == 3:
         st.subheader("Similar items")
         _similar(walk)
@@ -644,7 +666,7 @@ def _complete_show(state: TourState, backend: str) -> TourState:
     guide = GuideState()
     st.session_state.tour_pending_show = True
     try:
-        with st.spinner(f"Loading week {state.week}…"):
+        with st.spinner(_loading(backend)):
             _walk(guide, backend)
         st.session_state.tour_pending_show = False
         st.session_state.tour_shown = True
@@ -664,10 +686,13 @@ def _finish_screen(backend: str) -> None:
     st.write("Week 3. Similar items were counted, and the model check was shown.")
     st.write("Week 4. Simulated shoppers were labeled, and the suggestion is below.")
     guide = GuideState()
-    with st.spinner("Loading the suggestion…"):
+    with st.spinner(_loading(backend)):
         walk = _walk(guide, backend)
-    st.write(size_story(walk.get("prediction"), walk.get("recommendations") or []))
-    st.caption(nudge_sentence())
+    prediction = walk.get("prediction")
+    st.write(size_story(prediction, walk.get("recommendations") or []))
+    st.write(trust_sentence(prediction))
+    if not os.environ.get("FIT_FINDER_DATABASE_URL", "").strip():
+        st.write(UNSAVED_VISIT)
     if st.button("Start again", key="restart", type="primary"):
         _mark_scroll(restart(_tour()))
 
@@ -694,8 +719,10 @@ def _week_page(backend: str) -> None:
         st.session_state.tour_banner = state.banner
         st.session_state.tour_banner_week = state.banner_week
         st.session_state.tour_banner_action = state.banner_action
+    if state.shown and state.week == 2:
+        st.caption(SHOW_CALL)
     if state.shown:
-        with st.spinner(f"Loading week {state.week}…"):
+        with st.spinner(_loading(backend)):
             walk = _walk(guide, backend)
         _render_week(state.week, walk, guide)
     if st.button("Save this week's note", key="save-note"):
