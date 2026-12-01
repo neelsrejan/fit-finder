@@ -369,6 +369,41 @@ def test_api_attempt_stops_when_the_budget_is_spent():
     assert calls["n"] == 1
 
 
+def test_a_late_timeout_uses_the_saved_copy():
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path == "/health":
+            return httpx.Response(
+                200,
+                json={"status": "ok", "reviews_host": "neon", "hosted_rows": 275334, "training_rows": 275334},
+            )
+        if path == "/data/profile":
+            return httpx.Response(
+                200,
+                json={
+                    "profile": {"rows": 275334, "review_text_column": False},
+                    "reviews_host": "neon",
+                    "hosted_rows": 275334,
+                },
+            )
+        raise httpx.TimeoutException("timed out")
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    walk = load_walkthrough(
+        get_case("rivet_dress"),
+        backend="auto",
+        api_base="https://example.test",
+        client=client,
+        root=ROOT,
+        timeout=15,
+    )
+    assert walk["backend"] == "public_artifact"
+    assert walk["waking"] is True
+    assert walk["prediction"]["ordered_size"] == 8
+    assert walk["prediction"]["recommended_size"] == 6
+    assert "Live Neon" not in walk["banner"]
+
+
 def _visible(app) -> str:
     chunks = []
     blocks = [app.markdown, app.title, app.header, app.subheader, app.caption, app.text, app.button, app.metric]

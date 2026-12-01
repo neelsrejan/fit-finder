@@ -513,6 +513,9 @@ def _api(
         if own:
             http.close()
 
+    if prediction is None:
+        raise GuideSourceError("The free server did not answer in time.")
+
     profile = dict(profile_body.get("profile") or {})
     reviews_host = str(profile_body.get("reviews_host") or health.get("reviews_host") or "not_configured")
     hosted_rows = profile_body.get("hosted_rows")
