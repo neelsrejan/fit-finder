@@ -24,12 +24,9 @@ from fit_finder.guide.charts import (
     comparison_frame,
     experiment_figure,
     fit_mix_figure,
-    fit_rate_figure,
     logloss_figure,
     probability_figure,
-    recommendation_frame,
-    request_frame,
-    simulated_table,
+    review_count_figure,
 )
 from fit_finder.guide.client import (
     configured_api_base,
@@ -50,8 +47,30 @@ from fit_finder.tour.notes import (
     resolve_session,
     save_note,
 )
+from fit_finder.tour.plain import (
+    NOT_CLOSED,
+    NOT_SAVED,
+    POWER_BI_PARAGRAPH,
+    item_rows,
+    request_rows,
+    review_banner,
+    simulated_rows,
+    size_story,
+    nudge_sentence,
+)
 from fit_finder.tour.powerbi import HttpxTransport, describe, load_powerbi_settings
-from fit_finder.tour.weeks import WEEKS, TourState, banner_text, go_week, next_week, remember, show_week, week_by_number
+from fit_finder.tour.weeks import (
+    WEEKS,
+    TourState,
+    banner_text,
+    finish,
+    go_week,
+    next_week,
+    remember,
+    restart,
+    show_week,
+    week_by_number,
+)
 
 _SECRET_NAMES = (
     "FIT_FINDER_PUBLIC_API_URL",
@@ -127,6 +146,8 @@ def _init() -> None:
     st.session_state.setdefault("tour_busy", False)
     st.session_state.setdefault("tour_writes", 0)
     st.session_state.setdefault("tour_pass_attempts", 0)
+    st.session_state.setdefault("tour_finished", False)
+    st.session_state.setdefault("tour_pending_show", False)
 
 
 def _apply_pending() -> None:
@@ -257,14 +278,15 @@ def _reviews(walk: dict) -> None:
     c1.metric("Reviews", f'{int(profile["rows"]):,}')
     c2.metric("Shoppers", f'{int(profile.get("users") or 0):,}')
     c3.metric("Items", f'{int(profile.get("items") or 0):,}')
-    if host == "neon" and profile.get("hosted_rows") is not None:
-        c4.metric("Neon rows", f'{int(profile["hosted_rows"]):,}')
+    if host == "neon" and profile.get("hosted_rows") is not None and os.environ.get("FIT_FINDER_DATABASE_URL", "").strip():
+        c4.metric("Reviews in the database", f'{int(profile["hosted_rows"]):,}')
     else:
-        c4.metric("Where", str(host))
+        c4.metric("Where the rows are", "Practice file" if host == "synthetic" else "Public file")
     st.plotly_chart(fit_mix_figure(profile), width="stretch", config={"displayModeBar": False})
     sources = profile.get("by_source") or {}
+    names = {"renttherunway": "Rent the Runway", "modcloth": "ModCloth"}
     if sources:
-        bits = ", ".join(f"{name} {int(count):,}" for name, count in sources.items())
+        bits = ", ".join(f"{names.get(str(name), str(name))} {int(count):,}" for name, count in sources.items())
         st.caption(f"Sources: {bits}. Review text is not stored.")
     if walk.get("waking"):
         st.info("The free server did not answer. This is the committed public file, the same training table the API serves when it is awake.")
@@ -273,8 +295,8 @@ def _reviews(walk: dict) -> None:
 
 
 def _size(walk: dict) -> None:
-    st.dataframe(request_frame(walk["request"]), width="stretch", hide_index=True)
-    st.caption("That is the body of the size call. Price and color are not in it.")
+    st.dataframe(request_rows(walk["request"]), width="stretch", hide_index=True)
+    st.caption("These are the details sent with the size. Price and color are not sent.")
 
 
 def _call(walk: dict) -> None:
@@ -283,17 +305,14 @@ def _call(walk: dict) -> None:
         st.caption(redact(str(walk["call_error"])))
         return
     prediction = walk["prediction"]
-    c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Looks", prediction["fit_class"])
-    c2.metric("Confidence", f'{prediction["confidence"]:.0%}')
-    c3.metric("Size she is holding", f'{float(prediction["ordered_size"]):g}')
-    c4.metric("Suggested size", f'{float(prediction["recommended_size"]):g}')
+    st.write(size_story(prediction, walk.get("recommendations") or []))
     st.plotly_chart(probability_figure(prediction), width="stretch", config={"displayModeBar": False})
-    st.caption(prediction["size_note"])
-    st.caption(
-        f"Model `{prediction['model']}`. Calibrated: {prediction['calibrated']}. "
-        f"{history_plain(str(prediction.get('history') or ''))}"
-    )
+    with st.expander("Technical details"):
+        st.caption(
+            f"Model name {prediction['model']}. "
+            f"Calibrated {prediction['calibrated']}. "
+            f"{prediction['size_note']}"
+        )
 
 
 def _similar(walk: dict) -> None:
@@ -303,70 +322,50 @@ def _similar(walk: dict) -> None:
         if walk.get("call_error"):
             st.caption(redact(str(walk["call_error"])))
         return
-    st.plotly_chart(fit_rate_figure(rows), width="stretch", config={"displayModeBar": False})
-    st.dataframe(recommendation_frame(rows), width="stretch", hide_index=True)
-    if walk.get("recommend_note"):
-        st.caption(walk["recommend_note"])
+    st.plotly_chart(review_count_figure(rows), width="stretch", config={"displayModeBar": False})
+    st.caption("Item 1 is the closest match. The bars are review counts, not a score of 100%.")
+    st.dataframe(item_rows(rows), width="stretch", hide_index=True)
+    st.caption("Share who said fit is the share of public reviews with that word. It is not a return rate.")
 
 
 def _quality(walk: dict) -> None:
     metrics = walk["metrics"]
     chosen = metrics["chosen_model"]
     test = metrics["test"][chosen]
-    c1, c2, c3 = st.columns(3)
-    c1.metric("Chosen model", chosen)
-    c2.metric("Test log loss", f'{test["log_loss"]:.4f}')
-    c3.metric("Test accuracy", f'{test["accuracy"]:.4f}')
+    c1, c2 = st.columns(2)
+    c1.metric("How far the probabilities were", f'{test["log_loss"]:.4f}')
+    c2.metric("Share of reviews called correctly", f'{test["accuracy"]:.0%}')
     st.plotly_chart(logloss_figure(metrics), width="stretch", config={"displayModeBar": False})
-    st.dataframe(comparison_frame(metrics), width="stretch", hide_index=True)
-    st.caption(
-        f"Directional accuracy {metrics['directional_accuracy']:.4f} versus "
-        f"{metrics['most_common_size_directional_accuracy']:.4f} for the most-common-fit-size rule. "
-        "The nudge lost. The class model is still the one selected, because the selection rule is log loss."
-    )
-    if walk["backend"] == "synthetic":
-        st.caption("The chart is the committed public-run metrics. It is not a score of the synthetic fixture. The size call on this backend is the synthetic majority class.")
-    else:
-        training = (walk.get("health") or {}).get("training_rows")
-        st.caption(f"Held-out on the public reviews. Training rows on this view: {training}. Content-ranker hit rate @10 is {walk['recommender']['hit_rate']:.4f}.")
+    st.caption(nudge_sentence())
+    st.caption("Lower bars are closer to the reviews. The darkest bar is the model this demo uses.")
+    with st.expander("Technical details"):
+        st.dataframe(comparison_frame(metrics), width="stretch", hide_index=True)
+        if walk["backend"] == "synthetic":
+            st.caption("The chart is the public-run check. The size call on this run is the practice fixture.")
+        else:
+            training = (walk.get("health") or {}).get("training_rows")
+            st.caption(f"Checked on reviews the model did not train on. Training rows {training}.")
 
 
 def _simulated(walk: dict) -> None:
     st.plotly_chart(experiment_figure(walk["experiment"]), width="stretch", config={"displayModeBar": False})
     st.caption(
-        f"SIMULATED. Not store traffic. {int(walk['experiment']['n_shoppers']):,} shoppers, seed {walk['experiment']['seed']}. "
-        f"Sample size per arm for a 2 point drop: {int(walk['experiment']['sample_size_per_arm_for_2pp']):,}."
+        f"Simulated shoppers, not store traffic. {int(walk['experiment']['n_shoppers']):,} shoppers."
     )
-    st.dataframe(simulated_table(walk), width="stretch", hide_index=True)
-    st.caption(walk["hm"].get("note") or walk["hm"].get("blocked"))
-    st.caption(walk["limits"].get("power_bi_publish", ""))
-    links = walk["links"]
-    st.markdown(
-        f"Power BI note: [{links['power_bi']}]({links['power_bi']}). "
-        f"Extracts: [{links['extracts']}]({links['extracts']})."
-    )
+    st.dataframe(simulated_rows(walk), width="stretch", hide_index=True)
+    st.write(POWER_BI_PARAGRAPH)
+    st.markdown("[Power BI note](https://neelsrejan.github.io/fit-finder/powerbi/)")
+    if load_powerbi_settings().service_principal:
+        found = describe(load_powerbi_settings(), HttpxTransport())
+        for link in found.get("links") or []:
+            url = str(link.get("url") or "")
+            if url.startswith("https://") and "powerbi.com" in url:
+                st.markdown(f"[{link['label']}]({url})")
 
 
 def _outcome(walk: dict) -> None:
-    prediction = walk.get("prediction") or {}
-    c1, c2, c3 = st.columns(3)
-    if prediction:
-        c1.metric("Show her", f'{float(prediction["recommended_size"]):g}')
-        c2.metric("Ordered size looks", str(prediction["fit_class"]))
-        c3.metric("Confidence", f'{prediction["confidence"]:.0%}')
-    else:
-        c1.metric("Show her", "—")
-    for line in walk["outcome"]:
-        st.write(line)
-    links = walk["links"]
-    st.caption("The fixture page the extension reads, the API, and the learning site stay available.")
-    st.markdown(
-        f"[Demo fixture]({links['demo_page']}) · "
-        f"[API docs]({links['api_docs']}) · "
-        f"[Health]({links['api_health']}) · "
-        f"[Learning site]({links['learning_site']}) · "
-        f"[Repository]({links['repo']})"
-    )
+    st.write(size_story(walk.get("prediction"), walk.get("recommendations") or []))
+    st.caption(nudge_sentence())
 
 
 _RENDER = {
@@ -499,7 +498,8 @@ def _tour() -> TourState:
         banner=str(st.session_state.tour_banner),
         banner_week=int(st.session_state.tour_banner_week),
         banner_action=str(st.session_state.tour_banner_action),
-        busy=bool(st.session_state.tour_busy),
+        busy=False,
+        finished=bool(st.session_state.get("tour_finished", False)),
     )
 
 
@@ -520,6 +520,7 @@ def _load_tour() -> None:
     st.session_state.tour_banner_week = pending.banner_week
     st.session_state.tour_banner_action = pending.banner_action
     st.session_state.tour_busy = False
+    st.session_state.tour_finished = pending.finished
     st.session_state.week_radio = f"Week {pending.week}. {week_by_number(pending.week).title}"
 
 
@@ -538,6 +539,14 @@ def _note_store():
 
 def _render_week(number: int, walk: dict, guide: GuideState) -> None:
     if number == 1:
+        notes_connected = bool(os.environ.get("FIT_FINDER_DATABASE_URL", "").strip())
+        _banner(
+            review_banner(
+                rows=int(walk["profile"]["rows"]),
+                notes_connected=notes_connected,
+                synthetic=walk.get("backend") == "synthetic",
+            )
+        )
         st.subheader("The question")
         _scenario(guide)
         st.subheader("The reviews")
@@ -549,7 +558,7 @@ def _render_week(number: int, walk: dict, guide: GuideState) -> None:
         _call(walk)
         loss = walk["metrics"]["test"][walk["metrics"]["chosen_model"]]["log_loss"]
         number_text, gloss = beside(f"{loss:.4f}", "How far the probabilities were from the true word. Lower is better.")
-        st.caption(f"Held-out log loss {number_text}. {gloss}")
+        st.caption(f"How far the probabilities were {number_text}. {gloss}")
     elif number == 3:
         st.subheader("Similar items")
         _similar(walk)
@@ -558,10 +567,6 @@ def _render_week(number: int, walk: dict, guide: GuideState) -> None:
     else:
         st.subheader("What is simulated")
         _simulated(walk)
-        power = describe(load_powerbi_settings(), HttpxTransport())
-        st.write(power["message"])
-        for link in power["links"]:
-            st.markdown(f"- [{link['label']}]({link['url']})")
         st.subheader("The recommendation")
         _outcome(walk)
 
@@ -571,7 +576,7 @@ def _save(state: TourState, week_number: int) -> None:
     try:
         store = _note_store()
         if store is None:
-            text = "Neon is not configured on this app. The Render API still serves the public reviews."
+            text = NOT_SAVED
         else:
             from datetime import datetime, timezone
 
@@ -589,7 +594,7 @@ def _save(state: TourState, week_number: int) -> None:
             if result.ok:
                 st.session_state.tour_writes = int(st.session_state.tour_writes) + 1
     except Exception:
-        text = "Neon did not accept that note."
+        text = "The note was not saved."
     finally:
         st.session_state.tour_busy = False
     _put(remember(state, action="save", text=text))
@@ -600,7 +605,7 @@ def _resolve(state: TourState) -> None:
     try:
         store = _note_store()
         if store is None:
-            text = "Neon is not configured on this app, so there are no notes to close."
+            text = NOT_CLOSED
         else:
             from datetime import datetime, timezone
 
@@ -614,14 +619,65 @@ def _resolve(state: TourState) -> None:
             )
             text = result.message
     except Exception:
-        text = "Neon did not close the notes from this visit."
+        text = "The notes from this visit were not closed."
     finally:
         st.session_state.tour_busy = False
     _put(remember(state, action="resolve", text=text))
 
 
+def _scroll_top() -> None:
+    if not st.session_state.pop("scroll_top", False):
+        return
+    st.html(
+        "<script>var node=window.parent.document.querySelector('section.main');"
+        "if(node){node.scrollTo(0,0);} window.parent.scrollTo(0,0);</script>",
+        unsafe_allow_javascript=True,
+    )
+
+
+def _mark_scroll(state: TourState) -> None:
+    st.session_state.scroll_top = True
+    _put(state)
+
+
+def _complete_show(state: TourState, backend: str) -> TourState:
+    guide = GuideState()
+    st.session_state.tour_pending_show = True
+    try:
+        with st.spinner(f"Loading week {state.week}…"):
+            _walk(guide, backend)
+        st.session_state.tour_pending_show = False
+        st.session_state.tour_shown = True
+        st.session_state.tour_busy = False
+        return show_week(state)
+    except Exception:
+        st.session_state.tour_pending_show = False
+        st.session_state.tour_busy = False
+        return remember(state, action="show", text="That view did not load. Nothing was invented in its place.")
+
+
+def _finish_screen(backend: str) -> None:
+    st.progress(1.0)
+    st.subheader("You finished the four weeks")
+    st.write("Week 1. You met the shopper and saw the public reviews.")
+    st.write("Week 2. The size she is holding was scored.")
+    st.write("Week 3. Similar items were counted, and the model check was shown.")
+    st.write("Week 4. Simulated shoppers were labeled, and the suggestion is below.")
+    guide = GuideState()
+    with st.spinner("Loading the suggestion…"):
+        walk = _walk(guide, backend)
+    st.write(size_story(walk.get("prediction"), walk.get("recommendations") or []))
+    st.caption(nudge_sentence())
+    if st.button("Start again", key="restart", type="primary"):
+        _mark_scroll(restart(_tour()))
+
+
 def _week_page(backend: str) -> None:
+    st.session_state.tour_busy = False
     state = _tour()
+    if state.finished:
+        _finish_screen(backend)
+        return
     week = week_by_number(state.week)
     st.progress(state.week / 4)
     st.caption(progress_caption(state.week, week.title))
@@ -631,42 +687,31 @@ def _week_page(backend: str) -> None:
         st.markdown(f"- {name}")
     for term, meaning in week.gloss:
         st.caption(f"{term}. {meaning}")
-    notice = banner_text(state)
-    if notice:
-        st.info(notice)
     guide = GuideState()
-    if st.button(week.show_label, key="show-me", disabled=state.busy):
-        st.session_state.tour_busy = True
-        try:
-            with st.spinner(f"Loading week {state.week}…"):
-                _walk(guide, backend)
-            nxt = show_week(state)
-        except Exception:
-            nxt = remember(state, action="show", text="That view did not load. Nothing was invented in its place.")
-        finally:
-            st.session_state.tour_busy = False
-        _put(nxt)
+    if st.button(week.show_label, key="show-me") or st.session_state.get("tour_pending_show"):
+        state = _complete_show(state, backend)
+        st.session_state.tour_shown = state.shown
+        st.session_state.tour_banner = state.banner
+        st.session_state.tour_banner_week = state.banner_week
+        st.session_state.tour_banner_action = state.banner_action
     if state.shown:
         with st.spinner(f"Loading week {state.week}…"):
             walk = _walk(guide, backend)
-        if walk.get("banner"):
-            _banner(walk["banner"])
         _render_week(state.week, walk, guide)
-        api = configured_api_base()
-        st.caption("Live links")
-        st.markdown(
-            f"- [Render health]({api}/health)\n"
-            f"- [API docs]({api}/docs)\n"
-            f"- [Demo fixture](https://neelsrejan.github.io/fit-finder/demo/)"
-        )
-    if st.button("Save this week's note", key="save-note", disabled=state.busy):
+    if st.button("Save this week's note", key="save-note"):
         _save(state, state.week)
+    if banner_text(state) and state.banner_action == "save":
+        st.info(state.banner)
     if state.week < 4:
-        if st.button("Next", key=PRIMARY_KEY, type="primary", disabled=state.busy):
-            _put(next_week(state))
+        if st.button("Next", key=PRIMARY_KEY, type="primary"):
+            _mark_scroll(next_week(state))
     else:
-        if st.button("Resolve", key="resolve", disabled=state.busy):
+        if st.button("Resolve", key="resolve"):
             _resolve(state)
+        if banner_text(state) and state.banner_action == "resolve":
+            st.info(state.banner)
+        if st.button("Finish", key="finish", type="primary"):
+            _mark_scroll(finish(state))
     with st.sidebar:
         st.header("Weeks")
         labels = [f"Week {item.number}. {item.title}" for item in WEEKS]
@@ -674,7 +719,9 @@ def _week_page(backend: str) -> None:
         picked = st.radio("Week", labels, key="week_radio", label_visibility="collapsed")
         number = labels.index(picked) + 1
         if number != state.week:
-            _put(go_week(state, number))
+            _mark_scroll(go_week(state, number))
+        if banner_text(state) and state.banner_action == "owner":
+            st.info(state.banner)
         with st.expander("Owner"):
             entered = st.text_input("Passcode", type="password", key="owner-pass")
             if st.button("Mark this visit as the owner", key="owner-mark"):
@@ -709,6 +756,8 @@ def main() -> None:
     if not st.session_state.tour_session:
         st.session_state.tour_session = fresh_session_id()
     _load_tour()
+    st.session_state.tour_busy = False
+    _scroll_top()
     backend = selected_backend()
     st.title("fit-finder")
     st.caption("Four weeks. One size decision. Public reviews, then a recommendation.")

@@ -24,8 +24,8 @@ def _finish(fig: go.Figure, title: str) -> go.Figure:
         height=380,
         showlegend=False,
     )
-    fig.update_xaxes(showgrid=False)
-    fig.update_yaxes(gridcolor="#E7EEF2")
+    fig.update_xaxes(showgrid=False, tickfont=dict(color=INK, size=16))
+    fig.update_yaxes(gridcolor="#E7EEF2", tickfont=dict(color=INK, size=16))
     return fig
 
 
@@ -39,6 +39,7 @@ def fit_mix_figure(profile: dict) -> go.Figure:
             marker_color=[NAVY, ROSE, SAND],
         )
     )
+    fig.update_yaxes(title=dict(text="Number of reviews", font=dict(color=INK, size=16)))
     return _finish(fig, "Reviews by the word the shopper used")
 
 
@@ -53,8 +54,23 @@ def probability_figure(prediction: dict) -> go.Figure:
         )
     )
     fig.update_yaxes(tickformat=".0%", range=[0, 1])
-    title = "Calibrated probability of each fit word" if prediction.get("calibrated") else "Share of each fit word"
-    return _finish(fig, title)
+    return _finish(fig, "Chance of each word")
+
+
+def review_count_figure(recommendations: list[dict]) -> go.Figure:
+    """How many reviews each similar item has. Labels are Item 1, Item 2, and so on."""
+    labels = [f"Item {index}" for index in range(1, len(recommendations) + 1)]
+    counts = [int(row["n_reviews"]) for row in recommendations]
+    fig = go.Figure(
+        go.Bar(
+            x=labels,
+            y=counts,
+            marker_color=NAVY,
+            hovertemplate="%{x}<br>%{y} reviews<extra></extra>",
+        )
+    )
+    fig.update_yaxes(title=dict(text="Reviews", font=dict(color=INK, size=16)))
+    return _finish(fig, "How many reviews each similar item has")
 
 
 def fit_rate_figure(recommendations: list[dict]) -> go.Figure:
