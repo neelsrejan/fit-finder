@@ -145,7 +145,7 @@ def load_walkthrough(
         detail = str(exc) if isinstance(exc, GuideSourceError) else public_failure(exc)
         snapped = _artifact(case, size, origin, tree, waking=True, api_error=redact(detail))
         snapped["banner"] = (
-            "The free API did not answer, so this view uses the committed public-review artifact. "
+            "The free server did not answer in time, so this page uses the saved copy of the public reviews. "
             "It is not the synthetic fixture. " + snapped["banner"]
         )
         return snapped
@@ -321,8 +321,8 @@ def _artifact(
     )
     rows = int(profile["rows"])
     banner = (
-        f"Committed public-review artifact: {rows:,} reviews in the profile shipped with the model. "
-        "This view did not call the live API. It is not the synthetic fixture."
+        f"Saved copy of {rows:,} public reviews. "
+        "This view did not reach the live server. It is not the synthetic fixture."
     )
     health = {
         "status": "ok",

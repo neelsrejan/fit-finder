@@ -69,8 +69,10 @@ def review_count_figure(recommendations: list[dict]) -> go.Figure:
             hovertemplate="%{x}<br>%{y} reviews<extra></extra>",
         )
     )
-    fig.update_yaxes(title=dict(text="Reviews", font=dict(color=INK, size=16)))
-    return _finish(fig, "How many reviews each similar item has")
+    fig = _finish(fig, "How many reviews each similar item has")
+    fig.update_xaxes(title=dict(text="Similar item", font=dict(color=INK, size=16)))
+    fig.update_yaxes(title=dict(text="Number of reviews", font=dict(color=INK, size=16)))
+    return fig
 
 
 def fit_rate_figure(recommendations: list[dict]) -> go.Figure:
@@ -83,9 +85,9 @@ def fit_rate_figure(recommendations: list[dict]) -> go.Figure:
 
 
 APPROACH_LABELS = {
-    "majority": "Always guess the most common word",
-    "logistic": "Simple scoring model",
-    "lightgbm": "Boosted trees model",
+    "majority": "Most common word",
+    "logistic": "Simple score",
+    "lightgbm": "Many small rules",
 }
 
 
@@ -98,9 +100,8 @@ def logloss_figure(metrics: dict) -> go.Figure:
         go.Bar(x=[APPROACH_LABELS[name] for name in names], y=values, marker_color=colors)
     )
     fig = _finish(fig, "How often each approach misses (lower is better)")
-    fig.update_layout(margin=dict(b=110))
-    fig.update_xaxes(tickangle=-28)
-    fig.update_yaxes(title=dict(text="Average miss (lower is better)", font=dict(color=INK, size=16)))
+    fig.update_xaxes(title=dict(text="Approach", font=dict(color=INK, size=16)), tickangle=0)
+    fig.update_yaxes(title=dict(text="Average miss", font=dict(color=INK, size=16)))
     return fig
 
 
@@ -113,6 +114,7 @@ def experiment_figure(experiment: dict) -> go.Figure:
         )
     )
     fig = _finish(fig, "Simulated return rate by arm")
+    fig.update_xaxes(title=dict(text="What the shoppers saw", font=dict(color=INK, size=16)))
     fig.update_yaxes(
         title=dict(text="Simulated return rate", font=dict(color=INK, size=16)),
         tickformat=".0%",
@@ -129,9 +131,9 @@ def comparison_frame(metrics: dict) -> pd.DataFrame:
                 "Approach": APPROACH_LABELS[name],
                 "Picked": "Yes" if name == metrics["chosen_model"] else "No",
                 "Average miss": f"{float(block['log_loss']):.2f}",
-                "Called correctly": f"{float(block['accuracy']):.0%}",
-                "Balance across words": f"{float(block['macro_f1']):.0%}",
-                "Confidence check": f"{float(block['ece']):.2f}",
+                "Called correctly (%)": f"{float(block['accuracy']):.0%}",
+                "Less common words (%)": f"{float(block['macro_f1']):.0%}",
+                "Chance drift (%)": f"{float(block['ece']):.1%}",
             }
         )
     return pd.DataFrame(rows)

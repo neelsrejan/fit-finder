@@ -223,18 +223,19 @@ def test_charts_use_the_walkthrough_numbers():
     metrics = json.loads((ROOT / "docs" / "metrics" / "size_model.json").read_text())
     chart = logloss_figure(metrics)
     assert list(chart.data[0].x) == [
-        "Always guess the most common word",
-        "Simple scoring model",
-        "Boosted trees model",
+        "Most common word",
+        "Simple score",
+        "Many small rules",
     ]
     assert "log loss" not in chart.layout.title.text.lower()
-    assert chart.layout.yaxis.title.text.startswith("Average miss")
+    assert chart.layout.yaxis.title.text == "Average miss"
+    assert chart.layout.xaxis.title.text == "Approach"
     assert chart.data[0].marker.color[1] == "#0B3A5B"
     frame = comparison_frame(metrics)
     assert list(frame["Approach"]) == [
-        "Always guess the most common word",
-        "Simple scoring model",
-        "Boosted trees model",
+        "Most common word",
+        "Simple score",
+        "Many small rules",
     ]
     assert list(frame["Picked"]) == ["No", "Yes", "No"]
     assert "275,334" not in str(frame)
@@ -242,6 +243,7 @@ def test_charts_use_the_walkthrough_numbers():
     bars = experiment_figure(experiment)
     assert "Simulated" in bars.layout.title.text
     assert bars.layout.yaxis.title.text == "Simulated return rate"
+    assert bars.layout.xaxis.title.text == "What the shoppers saw"
     assert list(bars.data[0].y) == [experiment["return_rate_no_recs"], experiment["return_rate_recs"]]
 
 
@@ -310,6 +312,8 @@ def test_streamlit_app_walks_four_weeks(monkeypatch):
     assert "275,334" not in shown
     assert "Neon" not in shown
     assert "saving a note" not in shown.lower()
+    assert "through the API" not in shown
+    assert "ReadTimeout" not in shown
     for week, label in (
         (2, "Show me the size call"),
         (3, "Show me what to trust"),

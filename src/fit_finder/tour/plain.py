@@ -16,15 +16,15 @@ _REQUEST_LABELS = {
 }
 
 
-def review_banner(*, rows: int, notes_connected: bool, synthetic: bool) -> str:
+def review_banner(*, rows: int, notes_connected: bool, synthetic: bool, saved: bool = False) -> str:
     """Week 1 only. Saving is reported under the Save button, after it is pressed."""
     del notes_connected
     if synthetic:
         return "These rows are a practice set. They are not the public reviews."
-    return (
-        f"The size model was trained on {int(rows):,} public reviews. "
-        "This page reads them through the API."
-    )
+    count = f"{int(rows):,} public reviews"
+    if saved:
+        return f"These are the saved copy of {count}."
+    return f"These are {count} from the live server."
 
 
 def request_rows(request: dict) -> list[dict[str, str]]:
@@ -90,40 +90,47 @@ def size_story(prediction: dict | None, recommendations: list[dict]) -> str:
 
 
 def trust_sentence(prediction: dict | None = None) -> str:
-    """The held-out size check, reconciled with this shopper's suggestion."""
-    check = (
-        "On reviews the model did not train on, suggesting a nearby size was less accurate "
-        "than always suggesting the size most reviewers said fit."
-    )
+    """Week 3 only. A nudge, not a second suggestion."""
     if not prediction:
-        return check
+        return (
+            "On past reviews the size most reviewers said fit is still hard to beat. "
+            "Treat a nearby size as a nudge to check, not a promise."
+        )
     ordered = float(prediction["ordered_size"])
     suggested = float(prediction["recommended_size"])
     if suggested == ordered:
-        return check + f" For this shopper the search stays on {ordered:g}, the size she is holding."
+        return (
+            f"For this shopper the search of similar sizes stays on {ordered:g}. "
+            "On past reviews the size most reviewers said fit is still hard to beat, "
+            "so treat that size as a check, not a promise."
+        )
     return (
-        check
-        + f" The suggestion of {suggested:g} is that nearby-size search for a shopper with her height and weight, "
-        + f"not a claim that {suggested:g} beat the usual size on those reviews. "
-        + f"The {ordered:g} she is holding is still called fit. That word is a different question from which size to suggest."
+        f"For this shopper the search of similar sizes points to {suggested:g}. "
+        "On past reviews the size most reviewers said fit is still hard to beat, "
+        f"so treat {suggested:g} as a nudge to check, not a promise."
     )
+
+
+def short_suggestion(prediction: dict | None) -> str:
+    if not prediction:
+        return "There is no size suggestion."
+    suggested = float(prediction["recommended_size"])
+    return f"Show her size {suggested:g}. Treat it as a nudge to check, not a promise."
 
 
 def model_note(average_miss: float) -> str:
-    return (
-        "The size model is a simple scoring model. "
-        "Its confidence numbers were checked against what reviewers actually said. "
-        f"Average miss {float(average_miss):.2f}. Lower is better."
-    )
+    del average_miss
+    return "The chances were checked against the word reviewers actually used."
 
 
 def training_line(rows: int | None) -> str:
     if rows is None:
-        return "Checked on reviews the model did not train on."
-    return f"Checked on reviews the model did not train on. Training rows {int(rows):,}."
+        return "Checked on public reviews the model did not learn from."
+    return f"Checked on {int(rows):,} public reviews."
 
 
 SHOW_CALL = "The size call for this shopper is below."
+SAVED_NOTICE = "The free server did not answer in time, so these are the saved public reviews."
 UNSAVED_VISIT = (
     "Nothing from this visit was saved, and the visit was not closed, "
     "because saving is not connected in this demo."
@@ -162,36 +169,6 @@ def simulated_rows(walk: dict[str, Any]) -> list[dict[str, str]]:
             "What": "Purchase-history list on that same file",
             "Number": f"{hm['collaborative_filtering']['hit_rate']:.0%}",
             "Kind": "Made-up file, not H&M customers",
-        },
-        {
-            "What": "Shopper facts",
-            "Number": "Who the simulated shoppers were",
-            "Kind": "Simulated shoppers",
-        },
-        {
-            "What": "Model scores",
-            "Number": "Held-out predictions from the public reviews",
-            "Kind": "Public reviews",
-        },
-        {
-            "What": "Shopper events",
-            "Number": "Simulated impressions, clicks, and returns",
-            "Kind": "Simulated shoppers",
-        },
-        {
-            "What": "Experiment groups",
-            "Number": "Recommendations shown, or not shown",
-            "Kind": "Simulated shoppers",
-        },
-        {
-            "What": "Assumptions",
-            "Number": "The named chances behind the dollars",
-            "Kind": "Simulated shoppers",
-        },
-        {
-            "What": "Experiment summary",
-            "Number": "The same simulated readout as the chart",
-            "Kind": "Simulated shoppers",
         },
     ]
 
