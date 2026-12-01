@@ -24,6 +24,25 @@ FREE_MESSAGE = (
 )
 
 
+class HttpxTransport:
+    """Real HTTP client. Tests pass a fake transport and never call this."""
+
+    def request(
+        self,
+        method: str,
+        url: str,
+        *,
+        json: dict | None = None,
+        data: dict | None = None,
+        headers: dict | None = None,
+        timeout: float = TIMEOUT,
+    ) -> Any:
+        import httpx
+
+        with httpx.Client(timeout=timeout) as client:
+            return client.request(method, url, json=json, data=data, headers=headers)
+
+
 class Transport(Protocol):
     def request(
         self,
@@ -67,16 +86,38 @@ def _plain_http_error(status: int) -> str:
     return f"Power BI returned HTTP {status}. Nothing was invented in its place."
 
 
+def missing_secret_names(settings: PowerBiSettings) -> list[str]:
+    fields = (
+        ("tenant_id", "POWER_BI_TENANT_ID"),
+        ("client_id", "POWER_BI_CLIENT_ID"),
+        ("client_secret", "POWER_BI_CLIENT_SECRET"),
+        ("workspace_id", "POWER_BI_WORKSPACE_ID"),
+    )
+    return [name for attr, name in fields if not getattr(settings, attr)]
+
+
+def _https(url: str) -> str:
+    text = str(url or "").strip()
+    if text.startswith("https://"):
+        return text
+    return ""
+
+
 def describe(settings: PowerBiSettings, transport: Transport | None = None) -> dict[str, Any]:
     """What a visitor can open. Missing secrets stay a sentence, not a traceback."""
     links = [{"label": "Extracts", "url": EXTRACTS_URL}, {"label": "Power BI note", "url": NOTE_URL}]
-    if settings.publish_url:
-        links.insert(0, {"label": "Published report", "url": settings.publish_url})
+    publish = _https(settings.publish_url)
+    if publish:
+        links.insert(0, {"label": "Published report", "url": publish})
+    missing = missing_secret_names(settings)
     if not settings.service_principal:
+        message = FREE_MESSAGE
+        if missing and len(missing) < 4:
+            message = "Power BI is missing " + ", ".join(missing) + ". " + FREE_MESSAGE
         return {
             "ok": True,
             "configured": False,
-            "message": FREE_MESSAGE,
+            "message": message,
             "links": links,
             "reports": [],
         }
@@ -129,7 +170,7 @@ def describe(settings: PowerBiSettings, transport: Transport | None = None) -> d
     for item in report_body.get("value") or []:
         if not isinstance(item, dict):
             continue
-        web = str(item.get("webUrl") or "")
+        web = _https(str(item.get("webUrl") or ""))
         reports.append({"name": str(item.get("name") or "Report"), "url": web, "id": str(item.get("id") or "")})
         if web:
             links.append({"label": str(item.get("name") or "Report"), "url": web})

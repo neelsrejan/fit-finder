@@ -44,12 +44,13 @@ from fit_finder.guide.steps import STEPS, GuideState
 from fit_finder.tour.chrome import PRIMARY_KEY, accent_css, progress_caption
 from fit_finder.tour.gloss import beside
 from fit_finder.tour.notes import (
+    connect_neon,
     fresh_session_id,
-    owner_passcode_matches,
+    passcode_decision,
     resolve_session,
     save_note,
 )
-from fit_finder.tour.powerbi import describe, load_powerbi_settings
+from fit_finder.tour.powerbi import HttpxTransport, describe, load_powerbi_settings
 from fit_finder.tour.weeks import WEEKS, TourState, banner_text, go_week, next_week, remember, show_week, week_by_number
 
 _SECRET_NAMES = (
@@ -85,9 +86,9 @@ _STYLE = """
 
 
 def apply_streamlit_secrets() -> None:
-    """Copy public Streamlit settings into the environment. Existing env wins.
+    """Copy Streamlit secrets into the environment. Existing env wins.
 
-    The Neon URL stays on Render. This function does not read it.
+    Values stay in the secrets editor. This function does not print them.
     """
     try:
         secrets = st.secrets
@@ -125,6 +126,7 @@ def _init() -> None:
     st.session_state.setdefault("tour_banner_action", "")
     st.session_state.setdefault("tour_busy", False)
     st.session_state.setdefault("tour_writes", 0)
+    st.session_state.setdefault("tour_pass_attempts", 0)
 
 
 def _apply_pending() -> None:
@@ -527,9 +529,7 @@ def _note_store():
         return None
 
     def connect():
-        import psycopg
-
-        return psycopg.connect(url)
+        return connect_neon(url)
 
     from fit_finder.tour.notes import NeonNotes
 
@@ -558,7 +558,7 @@ def _render_week(number: int, walk: dict, guide: GuideState) -> None:
     else:
         st.subheader("What is simulated")
         _simulated(walk)
-        power = describe(load_powerbi_settings())
+        power = describe(load_powerbi_settings(), HttpxTransport())
         st.write(power["message"])
         for link in power["links"]:
             st.markdown(f"- [{link['label']}]({link['url']})")
@@ -613,8 +613,6 @@ def _resolve(state: TourState) -> None:
                 now=datetime.now(timezone.utc),
             )
             text = result.message
-            if result.ok:
-                st.session_state.tour_writes = int(st.session_state.tour_writes) + 1
     except Exception:
         text = "Neon did not close the notes from this visit."
     finally:
@@ -681,7 +679,13 @@ def _week_page(backend: str) -> None:
             entered = st.text_input("Passcode", type="password", key="owner-pass")
             if st.button("Mark this visit as the owner", key="owner-mark"):
                 expected = os.environ.get("FIT_FINDER_OWNER_PASSCODE", "")
-                if owner_passcode_matches(entered, expected):
+                ok, attempts, message = passcode_decision(
+                    entered,
+                    expected,
+                    int(st.session_state.tour_pass_attempts),
+                )
+                st.session_state.tour_pass_attempts = attempts
+                if ok:
                     owner_state = TourState(
                         week=state.week,
                         shown=state.shown,
@@ -693,7 +697,7 @@ def _week_page(backend: str) -> None:
                     )
                     _put(owner_state)
                 else:
-                    _put(remember(state, action="owner", text="That passcode did not match. This visit stays a visitor."))
+                    _put(remember(state, action="owner", text=message))
 
 
 def main() -> None:

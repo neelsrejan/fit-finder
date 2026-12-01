@@ -11,16 +11,14 @@ import json
 import os
 from typing import Any
 
-from fit_finder.tour.notes import NeonNotes, run_cleanup
+from fit_finder.tour.notes import NeonNotes, connect_neon, run_cleanup
 
 
 def _connect() -> Any:
-    import psycopg
-
     url = os.environ.get("FIT_FINDER_DATABASE_URL", "").strip()
     if not url:
         raise RuntimeError("missing")
-    return psycopg.connect(url)
+    return connect_neon(url)
 
 
 def main() -> int:

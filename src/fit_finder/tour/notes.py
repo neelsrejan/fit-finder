@@ -28,6 +28,8 @@ DAILY_NOTE_LIMIT = 40
 CLOSE_RESERVE = 8
 CLEANUP_MAX_DELETE = 200
 CLEANUP_AGE = timedelta(days=7)
+CONNECT_TIMEOUT = 5
+PASSCODE_ATTEMPT_LIMIT = 5
 
 NOTE_SQL = """
 CREATE TABLE IF NOT EXISTS tour_notes (
@@ -67,6 +69,22 @@ class Decision:
 
 def fresh_session_id() -> str:
     return secrets.token_hex(8)
+
+
+def connect_neon(url: str) -> Any:
+    """Open Neon. The timeout is on the connect, not on a later query."""
+    import psycopg
+
+    return psycopg.connect(url, connect_timeout=CONNECT_TIMEOUT)
+
+
+def passcode_decision(entered: str, expected: str, attempts: int) -> tuple[bool, int, str]:
+    """Stop checking after the cap. A wrong guess adds one attempt."""
+    if attempts >= PASSCODE_ATTEMPT_LIMIT:
+        return False, attempts, "Too many passcode attempts. This visit stays a visitor."
+    if owner_passcode_matches(entered, expected):
+        return True, attempts, ""
+    return False, attempts + 1, "That passcode did not match. This visit stays a visitor."
 
 
 def owner_passcode_matches(entered: str, expected: str) -> bool:
@@ -164,11 +182,17 @@ class MemoryStore:
         removed = 0
         for note_id in ids:
             note = self.notes.get(note_id)
-            if note is None or is_owner_record(note):
+            if note is None or _protected_note(note):
                 continue
             del self.notes[note_id]
             removed += 1
         return removed
+
+    def commit_save(self, note: Note, day: str) -> int:
+        self.insert(note)
+        if note.session_id.startswith("owner-") or note.owner_seed:
+            return self.daily(day)
+        return self.add_daily(day)
 
     def daily(self, day: str) -> int:
         return int(self.ledger.get(day, 0))
@@ -243,9 +267,10 @@ class NeonNotes:
                 WHERE owner_seed = FALSE
                   AND session_id <> %s
                   AND session_id NOT LIKE 'owner-%%'
+                  AND NOT (note_id = ANY(%s))
                   AND created_at < %s
                 """,
-                (OWNER_SEED_SESSION, before),
+                (OWNER_SEED_SESSION, list(OWNER_SEED_IDS), before),
             )
             rows = cur.fetchall()
         return [_row(row) for row in rows]
@@ -261,12 +286,42 @@ class NeonNotes:
                 WHERE note_id = ANY(%s)
                   AND owner_seed = FALSE
                   AND session_id <> %s
+                  AND session_id NOT LIKE 'owner-%%'
+                  AND NOT (note_id = ANY(%s))
                 """,
-                (list(ids), OWNER_SEED_SESSION),
+                (list(ids), OWNER_SEED_SESSION, list(OWNER_SEED_IDS)),
             )
             changed = int(getattr(cur, "rowcount", 0) or 0)
             conn.commit()
         return changed
+
+    def commit_save(self, note: Note, day: str) -> int:
+        with self._connect() as conn:
+            cur = conn.cursor()
+            cur.execute(
+                """
+                INSERT INTO tour_notes (note_id, session_id, week, body, created_at, closed_at, owner_seed)
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
+                ON CONFLICT (note_id) DO NOTHING
+                """,
+                (note.note_id, note.session_id, note.week, note.body, note.created_at, note.closed_at, note.owner_seed),
+            )
+            if note.owner_seed or str(note.session_id).startswith("owner-"):
+                cur.execute("SELECT writes FROM tour_ledger WHERE day = %s", (day,))
+                row = cur.fetchone()
+                conn.commit()
+                return int(row[0]) if row else 0
+            cur.execute(
+                """
+                INSERT INTO tour_ledger (day, writes) VALUES (%s, 1)
+                ON CONFLICT (day) DO UPDATE SET writes = tour_ledger.writes + 1
+                RETURNING writes
+                """,
+                (day,),
+            )
+            row = cur.fetchone()
+            conn.commit()
+        return int(row[0]) if row else 0
 
     def daily(self, day: str) -> int:
         with self._connect() as conn:
@@ -293,6 +348,10 @@ class NeonNotes:
         return int(row[0]) if row else 0
 
 
+def _protected_note(note: Note) -> bool:
+    return is_owner_record(note) or str(note.session_id).startswith("owner-")
+
+
 def _row(row: Any) -> Note:
     return Note(
         note_id=str(row[0]),
@@ -316,18 +375,20 @@ def save_note(store: Any, *, session_id: str, week: int, body: str, owner: bool,
     if not decision.ok:
         return decision
     note_id = secrets.token_hex(8)
-    store.insert(
-        Note(
-            note_id=note_id,
-            session_id=session_id if not owner else (session_id if session_id.startswith("owner-") else f"owner-{session_id}"),
-            week=week,
-            body=body,
-            created_at=now,
-            owner_seed=False,
-        )
+    saved = Note(
+        note_id=note_id,
+        session_id=session_id if not owner else (session_id if session_id.startswith("owner-") else f"owner-{session_id}"),
+        week=week,
+        body=body,
+        created_at=now,
+        owner_seed=False,
     )
-    if not owner:
-        store.add_daily(day)
+    if hasattr(store, "commit_save"):
+        store.commit_save(saved, day)
+    else:
+        store.insert(saved)
+        if not owner:
+            store.add_daily(day)
     return Decision(True, f"Saved note {note_id}.")
 
 
