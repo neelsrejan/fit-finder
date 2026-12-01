@@ -1,0 +1,381 @@
+"""Week order, visitor notes, and the Power BI client."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from fit_finder.tour.chrome import BANNER_BG, BANNER_FG, INK, PAGE_BG
+from fit_finder.tour.gloss import beside
+from fit_finder.tour.notes import (
+    CLEANUP_MAX_DELETE,
+    DAILY_NOTE_LIMIT,
+    OWNER_SEED_IDS,
+    Decision,
+    MemoryStore,
+    Note,
+    NeonNotes,
+    allow_write,
+    cleanup_ids,
+    owner_passcode_matches,
+    resolve_session,
+    run_cleanup,
+    save_note,
+    visible_notes,
+)
+from fit_finder.tour.powerbi import FREE_MESSAGE, PowerBiSettings, describe
+from fit_finder.tour.weeks import TourState, banner_text, next_week, remember
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _now() -> datetime:
+    return datetime(2026, 11, 30, tzinfo=timezone.utc)
+
+
+def _luminance(hex_color: str) -> float:
+    raw = hex_color.lstrip("#")
+    channels = [int(raw[index : index + 2], 16) / 255 for index in (0, 2, 4)]
+
+    def curve(channel: float) -> float:
+        if channel <= 0.04045:
+            return channel / 12.92
+        return ((channel + 0.055) / 1.055) ** 2.4
+
+    red, green, blue = [curve(channel) for channel in channels]
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+
+
+def _contrast(left: str, right: str) -> float:
+    lighter = max(_luminance(left), _luminance(right))
+    darker = min(_luminance(left), _luminance(right))
+    return (lighter + 0.05) / (darker + 0.05)
+
+
+def test_caption_and_banner_colors_clear_aa():
+    assert _contrast(INK, PAGE_BG) >= 4.5
+    assert _contrast(BANNER_FG, BANNER_BG) >= 4.5
+
+
+def test_gloss_does_not_replace_the_number():
+    number, gloss = beside("0.6925", "Lower is better.")
+    assert number == "0.6925"
+    assert "0.6925" not in gloss
+
+
+def test_next_week_drops_the_banner():
+    state = remember(TourState(week=1), action="save", text="Saved note abcd.")
+    assert banner_text(state) == "Saved note abcd."
+    moved = next_week(state)
+    assert moved.week == 2
+    assert banner_text(moved) == ""
+
+
+def test_owner_passcode_compares_a_hash_and_rejects_a_blank():
+    assert owner_passcode_matches("correct horse", "correct horse")
+    assert not owner_passcode_matches("nope", "correct horse")
+    assert not owner_passcode_matches("correct horse", "")
+
+
+def test_a_visitor_cannot_claim_an_owner_session_id():
+    store = MemoryStore()
+    refused = save_note(
+        store,
+        session_id="owner-visitor",
+        week=1,
+        body="visitor-row",
+        owner=False,
+        session_writes=0,
+        now=_now(),
+    )
+    assert refused.ok is False
+    assert store.notes == {}
+    listed = visible_notes(store.all_notes(), "owner-real", owner=True)
+    assert listed == []
+
+
+def test_owner_session_does_not_reuse_a_visitor_note():
+    visitor = Note("v1", "abc123", 1, "visitor", _now())
+    seed = Note("seed-fit-rate", "owner-seed", 1, "seed", _now(), owner_seed=True)
+    visible = visible_notes([visitor, seed], "owner-abc", owner=True)
+    assert visitor not in visible
+    assert seed in visible
+    assert visible_notes([visitor, seed], "abc123", owner=False) == [visitor]
+
+
+def test_daily_cap_pauses_saves_and_resolve_still_closes():
+    store = MemoryStore()
+    now = _now()
+    day = now.date().isoformat()
+    for _ in range(DAILY_NOTE_LIMIT):
+        store.add_daily(day)
+    paused = save_note(
+        store,
+        session_id="abc123",
+        week=1,
+        body="week 1",
+        owner=False,
+        session_writes=0,
+        now=now,
+    )
+    assert paused.ok is False
+    assert "paused" in paused.message
+    store.insert(Note("n1", "abc123", 1, "week 1", now))
+    closed = resolve_session(store, session_id="abc123", owner=False, session_writes=1, now=now)
+    assert closed.ok is True
+    assert "Closed 1" in closed.message
+    assert store.notes["n1"].closed_at == now
+
+
+def test_cleanup_skips_owner_seeds_and_aborts_past_the_bound():
+    now = _now()
+    old = now - timedelta(days=8)
+    store = MemoryStore()
+    store.insert(Note("seed-fit-rate", "owner-seed", 1, "seed", old, owner_seed=True))
+    store.insert(Note("v-old", "visitor", 1, "old", old))
+    store.insert(Note("v-new", "visitor", 2, "new", now))
+    result = run_cleanup(store, now=now)
+    assert result["ok"] is True
+    assert result["deleted"] == ["v-old"]
+    assert "seed-fit-rate" in store.notes
+    assert "v-new" in store.notes
+    many = [Note(f"n{index}", "visitor", 1, "x", old) for index in range(CLEANUP_MAX_DELETE + 1)]
+    plan = cleanup_ids(many, now=now, max_delete=CLEANUP_MAX_DELETE)
+    assert isinstance(plan, Decision)
+    assert plan.ok is False
+    assert "seed-fit-rate" in OWNER_SEED_IDS
+
+
+def test_resolve_does_not_close_an_owner_seed():
+    store = MemoryStore()
+    now = _now()
+    store.insert(Note("seed-close", "owner-seed", 4, "seed", now, owner_seed=True))
+    store.insert(Note("mine", "abc123", 4, "mine", now))
+    resolve_session(store, session_id="abc123", owner=False, session_writes=0, now=now)
+    assert store.notes["seed-close"].closed_at is None
+    assert store.notes["mine"].closed_at == now
+
+
+def test_power_bi_without_secrets_does_not_call_the_network():
+    called = {"n": 0}
+
+    def transport(**_kwargs):
+        called["n"] += 1
+        raise AssertionError("network")
+
+    result = describe(PowerBiSettings(), transport)
+    assert called["n"] == 0
+    assert result["configured"] is False
+    assert result["message"] == FREE_MESSAGE
+    assert "https://neelsrejan.github.io/fit-finder/extracts/" in result["message"]
+
+
+def test_power_bi_reports_a_real_link_and_hides_the_secret():
+    seen = []
+
+    class Transport:
+        def request(self, method, url, **kwargs):
+            seen.append((method, url))
+            if "oauth2" in url:
+                assert kwargs["data"]["client_secret"] == "not-for-the-page"
+                return _Response({"access_token": "token-value"})
+            return _Response({"value": [{"id": "r1", "name": "Fit", "webUrl": "https://app.powerbi.com/groups/g/reports/r1"}]})
+
+    result = describe(
+        PowerBiSettings(tenant_id="tenant", client_id="client", client_secret="not-for-the-page", workspace_id="group"),
+        Transport(),
+    )
+    assert result["ok"] is True
+    assert result["reports"][0]["url"].startswith("https://app.powerbi.com/")
+    assert "not-for-the-page" not in str(result)
+    assert seen[0][0] == "POST"
+
+
+class _Response:
+    def __init__(self, body, status: int = 200):
+        self._body = body
+        self.status_code = status
+
+    def json(self):
+        return self._body
+
+
+def test_neon_insert_uses_the_note_table_and_not_reviews():
+    conn = _Conn()
+
+    def connect():
+        return conn
+
+    store = NeonNotes(connect)
+    now = _now()
+    store.insert(Note("n1", "abc", 1, "week", now))
+    sql = " ".join(call[0] for call in conn.cur.calls)
+    assert "tour_notes" in sql
+    assert "INSERT INTO reviews" not in sql
+    assert "DELETE FROM reviews" not in sql
+
+
+class _Conn:
+    def __init__(self):
+        self.cur = _Cursor()
+        self.commits = 0
+
+    def cursor(self):
+        return self.cur
+
+    def commit(self):
+        self.commits += 1
+        return None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args):
+        return False
+
+
+class _Cursor:
+    def __init__(self):
+        self.calls = []
+        self.rowcount = 1
+
+    def execute(self, sql, params=None):
+        self.calls.append((sql, params))
+
+    def fetchall(self):
+        return []
+
+    def fetchone(self):
+        return None
+
+
+def test_delete_ids_leaves_a_seed_and_an_owner_row_in_the_list():
+    """A caller can pass protected ids. Those rows must remain."""
+    now = _now()
+    store = MemoryStore()
+    store.insert(Note("seed-fit-rate", "visitor-looking", 1, "seed", now, owner_seed=False))
+    store.insert(Note("keep-owner", "owner-real", 1, "owner", now, owner_seed=False))
+    store.insert(Note("v1", "visitor", 1, "go", now, owner_seed=False))
+    removed = store.delete_ids(["seed-fit-rate", "keep-owner", "v1"])
+    assert removed == 1
+    assert "seed-fit-rate" in store.notes
+    assert "keep-owner" in store.notes
+    assert "v1" not in store.notes
+
+    conn = _Conn()
+
+    def connect():
+        return conn
+
+    neon = NeonNotes(connect)
+    neon.delete_ids(["seed-fit-rate", "v1"])
+    neon.stale_visitor(now)
+    sql = " ".join(call[0] for call in conn.cur.calls)
+    assert "owner-" in sql
+    assert "seed-fit-rate" in sql or "ANY" in sql
+    assert "DELETE FROM reviews" not in sql
+
+
+def _power_settings(secret: str) -> PowerBiSettings:
+    return PowerBiSettings(
+        tenant_id="tenant",
+        client_id="client",
+        client_secret=secret,
+        workspace_id="group",
+    )
+
+
+def test_power_bi_401_hides_the_secret():
+    secret = "not-for-the-page"
+
+    class Denied:
+        def request(self, method, url, **kwargs):
+            return _Response({"error": "invalid_client", "client_secret": secret}, status=401)
+
+    denied = describe(_power_settings(secret), Denied())
+    assert denied["ok"] is False
+    assert "401" in denied["message"]
+    assert secret not in str(denied)
+
+
+def test_power_bi_timeout_hides_the_secret_and_the_host():
+    secret = "not-for-the-page"
+
+    class Slow:
+        def request(self, method, url, **kwargs):
+            raise TimeoutError("timed out talking to login.microsoftonline.com")
+
+    timed = describe(_power_settings(secret), Slow())
+    assert timed["ok"] is False
+    assert "did not answer" in timed["message"]
+    assert secret not in str(timed)
+    assert "microsoftonline" not in str(timed)
+
+
+def test_partial_power_bi_secrets_name_the_gap():
+    partial = describe(PowerBiSettings(tenant_id="tenant"))
+    assert "POWER_BI_CLIENT_ID" in partial["message"]
+    assert "POWER_BI_CLIENT_SECRET" in partial["message"]
+    assert "POWER_BI_WORKSPACE_ID" in partial["message"]
+
+
+def test_power_bi_links_stay_on_https():
+    linked = describe(PowerBiSettings(publish_url="http://example.test/report"))
+    assert all(item["url"].startswith("https://") for item in linked["links"])
+    assert "http://example.test" not in str(linked)
+
+
+def test_passcode_attempts_stop_and_resolve_is_not_a_save():
+    from fit_finder.tour.notes import passcode_decision
+
+    ok, attempts, _message = passcode_decision("nope", "secret-value", 0)
+    assert ok is False
+    assert attempts == 1
+    blocked, stayed, message = passcode_decision("secret-value", "secret-value", 5)
+    assert blocked is False
+    assert stayed == 5
+    assert "Too many" in message
+    resolve = (ROOT / "app" / "streamlit_app.py").read_text().split("def _resolve", 1)[1].split("def _week_page", 1)[0]
+    assert "tour_writes) + 1" not in resolve
+    page = (ROOT / "app" / "streamlit_app.py").read_text()
+    assert "HttpxTransport" in page
+
+
+def test_daily_increment_is_one_transaction_and_connect_has_a_timeout():
+    conn = _Conn()
+
+    def connect():
+        return conn
+
+    store = NeonNotes(connect)
+    now = _now()
+    save_note(store, session_id="abc", week=1, body="week", owner=False, session_writes=0, now=now)
+    assert conn.commits == 1
+    sql = " ".join(call[0] for call in conn.cur.calls)
+    assert "tour_notes" in sql
+    assert "tour_ledger" in sql
+
+    import sys
+    import types
+
+    seen = {}
+    module = types.ModuleType("psycopg")
+
+    def connect_psycopg(url, connect_timeout=None):
+        seen["timeout"] = connect_timeout
+        return object()
+
+    module.connect = connect_psycopg
+    sys.modules["psycopg"] = module
+    from fit_finder.tour.notes import connect_neon
+
+    connect_neon("postgresql://db.example/fit")
+    assert seen["timeout"] == 5
+
+
+def test_save_is_refused_when_the_session_cap_is_spent():
+    decision = allow_write(owner=False, session_writes=8, daily_writes=0, close=False)
+    assert decision.ok is False
+    closing = allow_write(owner=False, session_writes=8, daily_writes=10**6, close=True)
+    assert closing.ok is True

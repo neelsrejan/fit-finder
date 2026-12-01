@@ -27,6 +27,17 @@ Honesty: shopper traffic, clicks, returns, and A/B results are simulated and lab
 - S9 H&M integration: purchase-history recommendations behind an adapter, compared with the S4 ranker on a synthetic fixture. The Kaggle download is implemented and refused unless the env vars are set. Deliverable: before/after ranking metrics on the fixture, with the real file marked blocked.
 - S10 Eval report, README, demo notes, resume bullets filled from the generated metrics, learning site. Deliverable: published repo and site, except the H&M customer file and the Power BI publish step.
 
+## Integrations
+
+The plan names Render, Neon, and Power BI. It does not name a work tracker, so the tour does not invent tickets. A visitor note is a row in Neon.
+
+| Tool | What it does here | Where | Secret |
+|---|---|---|---|
+| Render API | Scores a size and ranks items from the public model | `src/fit_finder/guide/client.py`, called by `app/streamlit_app.py` | none for the public origin. Optional `FIT_FINDER_PUBLIC_API_URL` |
+| Neon | Holds the public reviews. The tour also writes visitor notes and a daily write count | `src/fit_finder/store.py`, `src/fit_finder/tour/notes.py` | `FIT_FINDER_DATABASE_URL` on Render and, for notes, on Streamlit. `FIT_FINDER_OWNER_PASSCODE` marks the owner session |
+| Power BI | Dashboard. Free license cannot publish. The client calls the REST API only when a service principal is set. Otherwise it links the extracts and `analytics/powerbi/BUILD.md` | `src/fit_finder/tour/powerbi.py` | `POWER_BI_TENANT_ID`, `POWER_BI_CLIENT_ID`, `POWER_BI_CLIENT_SECRET`, `POWER_BI_WORKSPACE_ID`, optional `POWER_BI_PUBLISH_URL` |
+| GitHub Actions | Sunday job deletes visitor notes older than 7 days. Owner seed ids are skipped. More than 200 deletes aborts | `.github/workflows/visitor-cleanup.yml` | `FIT_FINDER_DATABASE_URL` as an Actions secret |
+
 ## Design calls made while building
 
 Recorded in `docs/DESIGN_DECISIONS.md`. The short version: the prediction target is the three-way fit label, the baseline for that target is the most common class, and a second baseline recommends the most common size among reviews that said the item fit. The learned model is chosen by validation log loss, not by accuracy. User and item history features are computed from training rows only.

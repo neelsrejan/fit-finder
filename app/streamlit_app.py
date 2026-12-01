@@ -1,8 +1,8 @@
-"""Guided fit-finder walkthrough.
+"""Four-week fit-finder tour.
 
-Visual system matches the invalid-agent Streamlit app: warm paper, navy
-banner, metric row, one Plotly chart, a table, captions, and suggested
-prompts. The order is a step tour. Free explore is the last step.
+Visual system matches invalid-agent. One filled Next button moves the week.
+Show me, save, and Resolve stay outlined. Analysis charts stay the ones the
+eight-step tour already computed.
 """
 
 from __future__ import annotations
@@ -40,9 +40,30 @@ from fit_finder.guide.client import (
     selected_backend,
 )
 from fit_finder.guide.scenario import CASES, get_case, history_plain
-from fit_finder.guide.steps import STEPS, GuideState, action_label, reduce_action, reduce_nav, step_by_number
+from fit_finder.guide.steps import STEPS, GuideState
+from fit_finder.tour.chrome import PRIMARY_KEY, accent_css, progress_caption
+from fit_finder.tour.gloss import beside
+from fit_finder.tour.notes import (
+    connect_neon,
+    fresh_session_id,
+    passcode_decision,
+    resolve_session,
+    save_note,
+)
+from fit_finder.tour.powerbi import HttpxTransport, describe, load_powerbi_settings
+from fit_finder.tour.weeks import WEEKS, TourState, banner_text, go_week, next_week, remember, show_week, week_by_number
 
-_SECRET_NAMES = ("FIT_FINDER_PUBLIC_API_URL", "FIT_FINDER_GUIDE_BACKEND")
+_SECRET_NAMES = (
+    "FIT_FINDER_PUBLIC_API_URL",
+    "FIT_FINDER_GUIDE_BACKEND",
+    "FIT_FINDER_DATABASE_URL",
+    "FIT_FINDER_OWNER_PASSCODE",
+    "POWER_BI_TENANT_ID",
+    "POWER_BI_CLIENT_ID",
+    "POWER_BI_CLIENT_SECRET",
+    "POWER_BI_WORKSPACE_ID",
+    "POWER_BI_PUBLISH_URL",
+)
 
 _STYLE = """
 <style>
@@ -65,9 +86,9 @@ _STYLE = """
 
 
 def apply_streamlit_secrets() -> None:
-    """Copy public Streamlit settings into the environment. Existing env wins.
+    """Copy Streamlit secrets into the environment. Existing env wins.
 
-    The Neon URL stays on Render. This function does not read it.
+    Values stay in the secrets editor. This function does not print them.
     """
     try:
         secrets = st.secrets
@@ -96,7 +117,16 @@ def _init() -> None:
     st.session_state.setdefault("explore_size", 8.0)
     st.session_state.setdefault("explore_height", 65.0)
     st.session_state.setdefault("event_note", "")
-    st.session_state.setdefault("step_radio", _labels()[0])
+    st.session_state.setdefault("tour_week", 1)
+    st.session_state.setdefault("tour_shown", False)
+    st.session_state.setdefault("tour_session", "")
+    st.session_state.setdefault("tour_owner", False)
+    st.session_state.setdefault("tour_banner", "")
+    st.session_state.setdefault("tour_banner_week", 0)
+    st.session_state.setdefault("tour_banner_action", "")
+    st.session_state.setdefault("tour_busy", False)
+    st.session_state.setdefault("tour_writes", 0)
+    st.session_state.setdefault("tour_pass_attempts", 0)
 
 
 def _apply_pending() -> None:
@@ -460,21 +490,229 @@ def _explore(state: GuideState, backend: str) -> None:
             _commit(reduce_nav(GuideState(state.step, state.preset_id, state.size_index, True), -1))
 
 
+def _tour() -> TourState:
+    return TourState(
+        week=int(st.session_state.tour_week),
+        shown=bool(st.session_state.tour_shown),
+        session_id=str(st.session_state.tour_session),
+        owner=bool(st.session_state.tour_owner),
+        banner=str(st.session_state.tour_banner),
+        banner_week=int(st.session_state.tour_banner_week),
+        banner_action=str(st.session_state.tour_banner_action),
+        busy=bool(st.session_state.tour_busy),
+    )
+
+
+def _put(state: TourState) -> None:
+    st.session_state.pending_tour = state
+    st.rerun()
+
+
+def _load_tour() -> None:
+    pending = st.session_state.pop("pending_tour", None)
+    if pending is None:
+        return
+    st.session_state.tour_week = pending.week
+    st.session_state.tour_shown = pending.shown
+    st.session_state.tour_session = pending.session_id
+    st.session_state.tour_owner = pending.owner
+    st.session_state.tour_banner = pending.banner
+    st.session_state.tour_banner_week = pending.banner_week
+    st.session_state.tour_banner_action = pending.banner_action
+    st.session_state.tour_busy = False
+    st.session_state.week_radio = f"Week {pending.week}. {week_by_number(pending.week).title}"
+
+
+def _note_store():
+    url = os.environ.get("FIT_FINDER_DATABASE_URL", "").strip()
+    if not url:
+        return None
+
+    def connect():
+        return connect_neon(url)
+
+    from fit_finder.tour.notes import NeonNotes
+
+    return NeonNotes(connect)
+
+
+def _render_week(number: int, walk: dict, guide: GuideState) -> None:
+    if number == 1:
+        st.subheader("The question")
+        _scenario(guide)
+        st.subheader("The reviews")
+        _reviews(walk)
+    elif number == 2:
+        st.subheader("The size she is considering")
+        _size(walk)
+        st.subheader("The size call")
+        _call(walk)
+        loss = walk["metrics"]["test"][walk["metrics"]["chosen_model"]]["log_loss"]
+        number_text, gloss = beside(f"{loss:.4f}", "How far the probabilities were from the true word. Lower is better.")
+        st.caption(f"Held-out log loss {number_text}. {gloss}")
+    elif number == 3:
+        st.subheader("Similar items")
+        _similar(walk)
+        st.subheader("Was the model any good")
+        _quality(walk)
+    else:
+        st.subheader("What is simulated")
+        _simulated(walk)
+        power = describe(load_powerbi_settings(), HttpxTransport())
+        st.write(power["message"])
+        for link in power["links"]:
+            st.markdown(f"- [{link['label']}]({link['url']})")
+        st.subheader("The recommendation")
+        _outcome(walk)
+
+
+def _save(state: TourState, week_number: int) -> None:
+    st.session_state.tour_busy = True
+    try:
+        store = _note_store()
+        if store is None:
+            text = "Neon is not configured on this app. The Render API still serves the public reviews."
+        else:
+            from datetime import datetime, timezone
+
+            store.ensure()
+            result = save_note(
+                store,
+                session_id=state.session_id,
+                week=week_number,
+                body=week_by_number(week_number).title,
+                owner=state.owner,
+                session_writes=int(st.session_state.tour_writes),
+                now=datetime.now(timezone.utc),
+            )
+            text = result.message
+            if result.ok:
+                st.session_state.tour_writes = int(st.session_state.tour_writes) + 1
+    except Exception:
+        text = "Neon did not accept that note."
+    finally:
+        st.session_state.tour_busy = False
+    _put(remember(state, action="save", text=text))
+
+
+def _resolve(state: TourState) -> None:
+    st.session_state.tour_busy = True
+    try:
+        store = _note_store()
+        if store is None:
+            text = "Neon is not configured on this app, so there are no notes to close."
+        else:
+            from datetime import datetime, timezone
+
+            store.ensure()
+            result = resolve_session(
+                store,
+                session_id=state.session_id,
+                owner=state.owner,
+                session_writes=int(st.session_state.tour_writes),
+                now=datetime.now(timezone.utc),
+            )
+            text = result.message
+    except Exception:
+        text = "Neon did not close the notes from this visit."
+    finally:
+        st.session_state.tour_busy = False
+    _put(remember(state, action="resolve", text=text))
+
+
+def _week_page(backend: str) -> None:
+    state = _tour()
+    week = week_by_number(state.week)
+    st.progress(state.week / 4)
+    st.caption(progress_caption(state.week, week.title))
+    st.write(week.intro)
+    st.markdown("**On this page**")
+    for name in week.sections:
+        st.markdown(f"- {name}")
+    for term, meaning in week.gloss:
+        st.caption(f"{term}. {meaning}")
+    notice = banner_text(state)
+    if notice:
+        st.info(notice)
+    guide = GuideState()
+    if st.button(week.show_label, key="show-me", disabled=state.busy):
+        st.session_state.tour_busy = True
+        try:
+            with st.spinner(f"Loading week {state.week}…"):
+                _walk(guide, backend)
+            nxt = show_week(state)
+        except Exception:
+            nxt = remember(state, action="show", text="That view did not load. Nothing was invented in its place.")
+        finally:
+            st.session_state.tour_busy = False
+        _put(nxt)
+    if state.shown:
+        with st.spinner(f"Loading week {state.week}…"):
+            walk = _walk(guide, backend)
+        if walk.get("banner"):
+            _banner(walk["banner"])
+        _render_week(state.week, walk, guide)
+        api = configured_api_base()
+        st.caption("Live links")
+        st.markdown(
+            f"- [Render health]({api}/health)\n"
+            f"- [API docs]({api}/docs)\n"
+            f"- [Demo fixture](https://neelsrejan.github.io/fit-finder/demo/)"
+        )
+    if st.button("Save this week's note", key="save-note", disabled=state.busy):
+        _save(state, state.week)
+    if state.week < 4:
+        if st.button("Next", key=PRIMARY_KEY, type="primary", disabled=state.busy):
+            _put(next_week(state))
+    else:
+        if st.button("Resolve", key="resolve", disabled=state.busy):
+            _resolve(state)
+    with st.sidebar:
+        st.header("Weeks")
+        labels = [f"Week {item.number}. {item.title}" for item in WEEKS]
+        st.session_state.setdefault("week_radio", labels[state.week - 1])
+        picked = st.radio("Week", labels, key="week_radio", label_visibility="collapsed")
+        number = labels.index(picked) + 1
+        if number != state.week:
+            _put(go_week(state, number))
+        with st.expander("Owner"):
+            entered = st.text_input("Passcode", type="password", key="owner-pass")
+            if st.button("Mark this visit as the owner", key="owner-mark"):
+                expected = os.environ.get("FIT_FINDER_OWNER_PASSCODE", "")
+                ok, attempts, message = passcode_decision(
+                    entered,
+                    expected,
+                    int(st.session_state.tour_pass_attempts),
+                )
+                st.session_state.tour_pass_attempts = attempts
+                if ok:
+                    owner_state = TourState(
+                        week=state.week,
+                        shown=state.shown,
+                        session_id=state.session_id if state.session_id.startswith("owner-") else f"owner-{state.session_id}",
+                        owner=True,
+                        banner="This visit can write owner notes. Visitor notes stay untouched.",
+                        banner_week=state.week,
+                        banner_action="owner",
+                    )
+                    _put(owner_state)
+                else:
+                    _put(remember(state, action="owner", text=message))
+
+
 def main() -> None:
     apply_streamlit_secrets()
     st.set_page_config(page_title="fit-finder", layout="wide")
+    st.markdown(accent_css(), unsafe_allow_html=True)
     st.markdown(_STYLE, unsafe_allow_html=True)
     _init()
-    _apply_pending()
+    if not st.session_state.tour_session:
+        st.session_state.tour_session = fresh_session_id()
+    _load_tour()
     backend = selected_backend()
     st.title("fit-finder")
-    st.caption("A hiring manager walks one size decision, from the public reviews to a recommendation.")
-    _sidebar()
-    state = _state()
-    if state.explore:
-        _explore(state, backend)
-        return
-    _guided(state, backend)
+    st.caption("Four weeks. One size decision. Public reviews, then a recommendation.")
+    _week_page(backend)
 
 
 if __name__ == "__main__":

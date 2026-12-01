@@ -49,16 +49,14 @@ python -m pytest
 streamlit run streamlit_app.py
 ```
 
-The app is a guided tour. Walk it in order. Each step says what fit-finder is doing, why, and what to look at. The buttons are the suggested prompts. Next and Back stay in that order. Free explore is the last step, and it is also the sidebar toggle.
+The app is a four-week tour. Each week has a one-sentence intro, one Show me button, and one filled Next button. Next is the only filled button. Show me, Save, and Resolve are outlined.
 
-1. The question. Start with the Rivet dress, size 8. A gown in size 4 and a top in size 12 are the other prompts.
-2. The reviews. The live count comes from Neon through the Render API when that service is awake.
-3. The size she is considering. Score that size, or try one two steps away. The next step rescores.
-4. The size call. Class, confidence, and the suggested size.
-5. Similar items. Historical fit rate in that category.
-6. Was the model any good. Held-out log loss, and the directional caveat.
-7. What is simulated. The experiment, the H&M fixture, and the Power BI limit.
-8. The recommendation. Then open free explore to type another size.
+1. Week 1. The question, then The reviews. Show me loads the Rivet dress and the public review mix.
+2. Week 2. The size she is considering, then The size call.
+3. Week 3. Similar items, then Was the model any good. Held-out log loss stays a number. The gloss sits beside it.
+4. Week 4. What is simulated, then The recommendation. Resolve closes this visit's Neon notes. It does not spend the daily save budget.
+
+Save writes a real row to Neon when `FIT_FINDER_DATABASE_URL` is set on the Streamlit app. The plan names no ticket tool, so there is no task board. If that secret is missing, the page says Neon is not configured. The Render API still serves the public reviews.
 
 `fit-finder-api` is still the service. It listens on `127.0.0.1:8000` when `PORT` is unset. The tour calls `FIT_FINDER_PUBLIC_API_URL` when that is set, otherwise the origin in `deploy/public.json` (`https://fit-finder-27yw.onrender.com`). `FIT_FINDER_GUIDE_BACKEND=public_artifact` stays on the committed files. `FIT_FINDER_GUIDE_BACKEND=synthetic` is the CI fixture, and the banner says so. The synthetic fixture is not the hosted table.
 
@@ -70,7 +68,7 @@ The page the extension reads is still the fixture. From `demo-store`:
 python -m http.server 8080
 ```
 
-Open `http://127.0.0.1:8080/`. On localhost that page calls the local API. The public fixture is `https://neelsrejan.github.io/fit-finder/demo/`. The hiring-manager tour is the Streamlit app. After Streamlit Community Cloud is connected from `main`, its URL is the one that deploy prints. The main file is `streamlit_app.py`. No secret is required in the Streamlit app. The Neon URL stays on Render.
+Open `http://127.0.0.1:8080/`. On localhost that page calls the local API. The public fixture is `https://neelsrejan.github.io/fit-finder/demo/`. The hiring-manager tour is the Streamlit app. After Streamlit Community Cloud is connected from `main`, its URL is the one that deploy prints. The main file is `streamlit_app.py`. The tour runs with no secrets. Visitor notes need `FIT_FINDER_DATABASE_URL` in the Streamlit secrets editor, the same Neon project the API uses. Do not commit that URL. The Render service keeps its own copy.
 
 Download the public reviews and, when `FIT_FINDER_DATABASE_URL` is set, load them into Neon:
 
@@ -100,7 +98,7 @@ The full checklist, with free-tier limits, is `docs/HOSTING.md`.
 | Neon database | Loaded. `GET /data/profile` reports 275,334 hosted rows from the public UCSD files. The connection string stays in `FIT_FINDER_DATABASE_URL` on Render, not in git. |
 | GitHub Pages, if the workflow has not been enabled | Settings → Pages → Build and deployment → GitHub Actions. The workflow is `.github/workflows/pages.yml`. The URL will be `https://neelsrejan.github.io/fit-finder/`. |
 | Power BI public report | Not available on the free license. Follow `analytics/powerbi/BUILD.md` for a private My workspace view. The public files are the CSV extracts. The Streamlit tour links to them. It is not a second dashboard. |
-| Streamlit Community Cloud | Sign in at [share.streamlit.io](https://share.streamlit.io) with GitHub. Deploy this repo from `main`. Main file: `streamlit_app.py`. Leave secrets empty. Do not paste `FIT_FINDER_DATABASE_URL`. The tour reads Neon through the Render API. |
+| Streamlit Community Cloud | Sign in at [share.streamlit.io](https://share.streamlit.io) with GitHub. Deploy this repo from `main`. Main file: `streamlit_app.py`. Paste `FIT_FINDER_DATABASE_URL` in the secrets editor for visitor notes. Do not commit it. |
 | H&M purchase file | Not part of the public API. The license is non-commercial and academic research, with no redistribution. The comparison uses `SyntheticHMSource`. |
 
 ## Layout
