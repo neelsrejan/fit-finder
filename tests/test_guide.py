@@ -243,7 +243,9 @@ def test_charts_use_the_walkthrough_numbers():
     bars = experiment_figure(experiment)
     assert "Simulated" in bars.layout.title.text
     assert bars.layout.yaxis.title.text == "Simulated return rate"
-    assert bars.layout.xaxis.title.text == "What the shoppers saw"
+    assert bars.layout.xaxis.title.text == "Group"
+    assert "by group" in bars.layout.title.text
+    assert list(bars.data[0].x) == ["No-suggestion group", "Suggestion group"]
     assert list(bars.data[0].y) == [experiment["return_rate_no_recs"], experiment["return_rate_recs"]]
 
 
@@ -335,13 +337,15 @@ def test_streamlit_app_walks_four_weeks(monkeypatch):
     _click(app, "Resolve").run()
     assert not app.exception, app.exception
     resolved = _visible(app)
-    assert "Nothing to close: saving is not connected in this demo" in resolved
+    assert "Saving isn't turned on in this demo, so there is nothing to close." in resolved
     assert "Resolve" in resolved
     _click(app, "Finish").run()
     assert not app.exception, app.exception
     finished = _visible(app)
     assert "You finished the four weeks" in finished
-    assert "Nothing from this visit was saved" in finished
+    assert "Saving isn't turned on in this demo." in finished
+    assert "nudge to check" not in finished
+    assert "$4,640" in _visible(app)
     assert _scheme() not in finished
 
 

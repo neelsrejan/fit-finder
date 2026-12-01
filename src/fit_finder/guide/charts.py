@@ -53,8 +53,10 @@ def probability_figure(prediction: dict) -> go.Figure:
             marker_color=[ROSE, NAVY, SAND],
         )
     )
+    fig = _finish(fig, "Chance of each word")
+    fig.update_xaxes(title=dict(text="Fit word", font=dict(color=INK, size=16)))
     fig.update_yaxes(tickformat=".0%", range=[0, 1])
-    return _finish(fig, "Chance of each word")
+    return fig
 
 
 def review_count_figure(recommendations: list[dict]) -> go.Figure:
@@ -108,13 +110,13 @@ def logloss_figure(metrics: dict) -> go.Figure:
 def experiment_figure(experiment: dict) -> go.Figure:
     fig = go.Figure(
         go.Bar(
-            x=["No recommendations", "Recommendations"],
+            x=["No-suggestion group", "Suggestion group"],
             y=[float(experiment["return_rate_no_recs"]), float(experiment["return_rate_recs"])],
             marker_color=[SAND, NAVY],
         )
     )
-    fig = _finish(fig, "Simulated return rate by arm")
-    fig.update_xaxes(title=dict(text="What the shoppers saw", font=dict(color=INK, size=16)))
+    fig = _finish(fig, "Simulated return rate by group")
+    fig.update_xaxes(title=dict(text="Group", font=dict(color=INK, size=16)))
     fig.update_yaxes(
         title=dict(text="Simulated return rate", font=dict(color=INK, size=16)),
         tickformat=".0%",

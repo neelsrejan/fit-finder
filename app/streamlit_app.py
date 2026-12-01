@@ -49,16 +49,18 @@ from fit_finder.tour.notes import (
 from fit_finder.tour.plain import (
     NOT_CLOSED,
     NOT_SAVED,
+    APPROACH_CAPTION,
     POWER_BI_PARAGRAPH,
     SAVED_NOTICE,
     SHOW_CALL,
     UNSAVED_VISIT,
+    dollar_line,
     item_rows,
     model_note,
     request_rows,
     review_banner,
-    short_suggestion,
     simulated_rows,
+    size_change,
     size_story,
     training_line,
     trust_sentence,
@@ -285,11 +287,11 @@ def _scenario(state: GuideState) -> None:
     c1.metric("Category", case.category)
     c2.metric("Size on the page", f"{case.size_index:g}")
     c3.metric("Height", f'{case.height_in:.0f} in')
-    c4.metric("Fixture price", f"${case.price:.0f}")
+    c4.metric("Price on the page", f"${case.price:.0f}")
     st.caption(
-        "Real, later in the tour: the public reviews, the held-out scores, and the size call. "
-        "Simulated, and labeled when you get there: shopper sessions, the experiment, and the dollars. "
-        "The H&M file is not in this demo."
+        "Later in the tour: the public reviews, scores on reviews the model hasn't seen, and the size call. "
+        "Made-up shoppers are labeled when you get there. "
+        "A retail purchase file is not in this demo."
     )
 
 
@@ -337,9 +339,9 @@ def _similar(walk: dict) -> None:
         st.info("No catalog rows for this category.")
         return
     st.plotly_chart(review_count_figure(rows), width="stretch", config={"displayModeBar": False})
-    st.caption("Item 1 is the closest match. The bars are review counts, not a score of 100%.")
+    st.caption("The bars count reviews for each similar item. They are not the share who said the item fit.")
     st.dataframe(item_rows(rows), width="stretch", hide_index=True)
-    st.caption("Share who said fit is the share of public reviews with that word. It is not a return rate.")
+    st.caption("In the table, the share who said fit is its own column. It is not the height of the bars.")
 
 
 def _quality(walk: dict) -> None:
@@ -350,6 +352,7 @@ def _quality(walk: dict) -> None:
     c1.metric("Average miss", f'{test["log_loss"]:.2f}')
     c2.metric("Share of reviews called correctly", f'{test["accuracy"]:.0%}')
     st.plotly_chart(logloss_figure(metrics), width="stretch", config={"displayModeBar": False})
+    st.caption(APPROACH_CAPTION)
     st.caption(trust_sentence(walk.get("prediction")))
     st.caption("Lower bars are closer to the reviews. The darkest bar is the model this demo uses.")
     with st.expander("Technical details"):
@@ -367,10 +370,11 @@ def _simulated(walk: dict) -> None:
     st.caption(
         f"Simulated shoppers, not store traffic. {int(walk['experiment']['n_shoppers']):,} shoppers."
     )
+    st.write(dollar_line(walk["experiment"]["illustrative_dollars"]))
     rows = simulated_rows(walk)
     st.dataframe(rows, width="stretch", hide_index=True, height="content")
-    st.write(POWER_BI_PARAGRAPH)
-    st.markdown("[Why there is no public chart](https://neelsrejan.github.io/fit-finder/powerbi/)")
+    with st.expander("Why there is no public chart"):
+        st.write(POWER_BI_PARAGRAPH)
     if load_powerbi_settings().service_principal:
         found = describe(load_powerbi_settings(), HttpxTransport())
         for link in found.get("links") or []:
@@ -380,7 +384,7 @@ def _simulated(walk: dict) -> None:
 
 
 def _outcome(walk: dict) -> None:
-    st.write(short_suggestion(walk.get("prediction")))
+    st.write(size_change(walk.get("prediction")))
 
 
 _RENDER = {
@@ -677,14 +681,11 @@ def _complete_show(state: TourState, backend: str) -> TourState:
 def _finish_screen(backend: str) -> None:
     st.progress(1.0)
     st.subheader("You finished the four weeks")
-    st.write("Week 1. You met the shopper and saw the public reviews.")
-    st.write("Week 2. The size she is holding was scored.")
-    st.write("Week 3. Similar items were counted, and the model check was shown.")
-    st.write("Week 4. Simulated shoppers were labeled, and the suggestion is below.")
     guide = GuideState()
     with st.spinner(_loading(backend)):
         walk = _walk(guide, backend)
-    st.write(short_suggestion(walk.get("prediction")))
+    st.write(size_change(walk.get("prediction")))
+    st.write(dollar_line(walk["experiment"]["illustrative_dollars"]))
     if not os.environ.get("FIT_FINDER_DATABASE_URL", "").strip():
         st.write(UNSAVED_VISIT)
     if st.button("Start again", key="restart", type="primary"):
@@ -725,9 +726,9 @@ def _week_page(backend: str) -> None:
         _save(state, state.week)
     if banner_text(state) and state.banner_action == "save":
         st.info(state.banner)
-    if state.week > 1 and st.button("Back", key="tour-back"):
-        _mark_scroll(go_week(state, state.week - 1))
     if state.week < 4:
+        if state.week > 1 and st.button("Back", key="tour-back"):
+            _mark_scroll(go_week(state, state.week - 1))
         if st.button("Next", key=PRIMARY_KEY, type="primary"):
             _mark_scroll(next_week(state))
     else:
@@ -735,8 +736,13 @@ def _week_page(backend: str) -> None:
             _resolve(state)
         if banner_text(state) and state.banner_action == "resolve":
             st.info(state.banner)
-        if st.button("Finish", key="finish", type="primary"):
-            _mark_scroll(finish(state))
+        back, done = st.columns(2)
+        with back:
+            if st.button("Back", key="tour-back"):
+                _mark_scroll(go_week(state, state.week - 1))
+        with done:
+            if st.button("Finish", key="finish", type="primary"):
+                _mark_scroll(finish(state))
     with st.sidebar:
         st.header("Weeks")
         labels = [f"Week {item.number}. {item.title}" for item in WEEKS]

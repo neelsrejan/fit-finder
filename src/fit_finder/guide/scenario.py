@@ -35,8 +35,7 @@ CASES: tuple[ShopperCase, ...] = (
             "A shopper is on the demo page, looking at a sleeveless dress. "
             "The page says size 8, $128, black. She is 5 ft 5 in and new here, "
             "so there is no personal fit history. The dress, the price, and the "
-            "colors are fixtures. The score, when the live path is on, comes from "
-            "public fit reviews."
+            "color are the example on this page. The score comes from public reviews."
         ),
         category="dress",
         size_index=8,
