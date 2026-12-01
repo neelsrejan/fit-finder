@@ -247,10 +247,11 @@ def test_hosted_shell_matches_the_invalid_agent_theme_and_has_no_secret():
     blob = theme + requirements + example + wrapper + app
     assert _scheme() not in blob
     assert "kaggle_key=" not in blob.lower()
-    assert "Step {current} of {len(STEPS)}" in app
-    assert "Free explore" in app
+    weeks = (ROOT / "src" / "fit_finder" / "tour" / "weeks.py").read_text()
+    assert "Week {int(week)} of 4" in (ROOT / "src" / "fit_finder" / "tour" / "chrome.py").read_text()
+    assert "Show me the reviews" in weeks
     assert "Next" in app
-    assert "Back" in app
+    assert 'key="resolve"' in app
     assert ' "app" / "streamlit_app.py"' in wrapper
     readme = (ROOT / "README.md").read_text()
     assert "streamlit run streamlit_app.py" in readme
@@ -276,38 +277,52 @@ def test_hosted_shell_matches_the_invalid_agent_theme_and_has_no_secret():
     assert selected_backend() in {"auto", "api", "public_artifact", "synthetic"}
 
 
-def test_streamlit_app_walks_to_the_recommendation(monkeypatch):
+def test_streamlit_app_walks_four_weeks(monkeypatch):
     pytest.importorskip("streamlit")
     from streamlit.testing.v1 import AppTest
 
     monkeypatch.setenv("FIT_FINDER_GUIDE_BACKEND", "synthetic")
     monkeypatch.delenv("FIT_FINDER_DATABASE_URL", raising=False)
-    app = AppTest.from_file(str(ROOT / "app" / "streamlit_app.py"), default_timeout=60)
+    monkeypatch.delenv("FIT_FINDER_OWNER_PASSCODE", raising=False)
+    app = AppTest.from_file(str(ROOT / "app" / "streamlit_app.py"), default_timeout=90)
     app.run()
     assert not app.exception, app.exception
     text = _visible(app)
-    assert "fit-finder" in text
-    assert "Step 1 of 8" in text
-    assert "Start with the Rivet dress, size 8" in text
-    _click(app, "Next").run()
+    assert "Week 1 of 4" in text
+    assert "Show me the reviews" in text
+    _click(app, "Show me the reviews").run()
     assert not app.exception, app.exception
-    assert "Step 2 of 8" in _visible(app)
-    assert "synthetic" in _visible(app).lower()
-    for expected in ("3", "4", "5", "6", "7", "8"):
+    shown = _visible(app)
+    assert "synthetic" in shown.lower()
+    assert "275,334" not in shown
+    for week, label in (
+        (2, "Show me the size call"),
+        (3, "Show me what to trust"),
+        (4, "Show me the recommendation"),
+    ):
         _click(app, "Next").run()
         assert not app.exception, app.exception
-        assert f"Step {expected} of 8" in _visible(app)
-    assert "Open free explore" in _visible(app)
-    _click(app, "Open free explore").run()
+        assert f"Week {week} of 4" in _visible(app)
+        assert label in _visible(app)
+    _click(app, "Show me the recommendation").run()
     assert not app.exception, app.exception
-    assert "Free explore" in _visible(app)
-    assert "Score this size" in _visible(app)
-    assert _scheme() not in _visible(app)
+    assert "SIMULATED" in _visible(app)
+    _click(app, "Resolve").run()
+    assert not app.exception, app.exception
+    resolved = _visible(app)
+    assert "Neon is not configured" in resolved
+    assert "Resolve" in resolved
+    assert _scheme() not in resolved
 
 
 def _visible(app) -> str:
     chunks = []
-    for block in (app.markdown, app.title, app.header, app.subheader, app.caption, app.text, app.button, app.metric):
+    blocks = [app.markdown, app.title, app.header, app.subheader, app.caption, app.text, app.button, app.metric]
+    for name in ("info", "success", "warning", "error", "alert"):
+        block = getattr(app, name, None)
+        if block is not None:
+            blocks.append(block)
+    for block in blocks:
         for item in block:
             chunks.append(str(getattr(item, "value", None) or getattr(item, "label", None) or ""))
     return "\n".join(chunks)

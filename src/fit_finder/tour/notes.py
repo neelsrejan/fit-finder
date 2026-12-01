@@ -1,0 +1,361 @@
+"""Visitor notes in Neon.
+
+The plan names no work tracker. A note row is the visitor artifact.
+Owner seed rows and the public review table are never deleted.
+Resolve closes this session's notes and does not spend the daily budget.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import secrets
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from typing import Any, Callable
+
+OWNER_SEED_SESSION = "owner-seed"
+OWNER_SEED_IDS = frozenset(
+    {
+        "seed-fit-rate",
+        "seed-size-call",
+        "seed-similar",
+        "seed-close",
+    }
+)
+SESSION_NOTE_LIMIT = 8
+DAILY_NOTE_LIMIT = 40
+CLOSE_RESERVE = 8
+CLEANUP_MAX_DELETE = 200
+CLEANUP_AGE = timedelta(days=7)
+
+NOTE_SQL = """
+CREATE TABLE IF NOT EXISTS tour_notes (
+    note_id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    week INTEGER NOT NULL,
+    body TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL,
+    closed_at TIMESTAMPTZ,
+    owner_seed BOOLEAN NOT NULL DEFAULT FALSE
+)
+"""
+LEDGER_SQL = """
+CREATE TABLE IF NOT EXISTS tour_ledger (
+    day TEXT PRIMARY KEY,
+    writes INTEGER NOT NULL
+)
+"""
+
+
+@dataclass(frozen=True)
+class Note:
+    note_id: str
+    session_id: str
+    week: int
+    body: str
+    created_at: datetime
+    closed_at: datetime | None = None
+    owner_seed: bool = False
+
+
+@dataclass(frozen=True)
+class Decision:
+    ok: bool
+    message: str
+
+
+def fresh_session_id() -> str:
+    return secrets.token_hex(8)
+
+
+def owner_passcode_matches(entered: str, expected: str) -> bool:
+    if not str(expected or "").strip():
+        return False
+    left = hashlib.sha256((entered or "").encode("utf-8")).digest()
+    right = hashlib.sha256(str(expected).encode("utf-8")).digest()
+    return hmac.compare_digest(left, right)
+
+
+def is_owner_record(note: Note) -> bool:
+    return bool(note.owner_seed) or note.note_id in OWNER_SEED_IDS or note.session_id == OWNER_SEED_SESSION
+
+
+def visible_notes(notes: list[Note], session_id: str, *, owner: bool) -> list[Note]:
+    """An owner session does not see or reuse a visitor row."""
+    if owner:
+        return [note for note in notes if note.session_id.startswith("owner-") or is_owner_record(note)]
+    return [note for note in notes if note.session_id == session_id and not is_owner_record(note)]
+
+
+def can_touch(note: Note, session_id: str, *, owner: bool) -> bool:
+    if is_owner_record(note):
+        return False
+    if owner:
+        return note.session_id.startswith("owner-")
+    return note.session_id == session_id and bool(session_id)
+
+
+def allow_write(*, owner: bool, session_writes: int, daily_writes: int, close: bool) -> Decision:
+    if owner:
+        return Decision(True, "")
+    if close:
+        return Decision(True, "")
+    if session_writes >= SESSION_NOTE_LIMIT:
+        return Decision(False, "This visit has saved enough notes. Close them with Resolve, or start a new visit.")
+    reserve = CLOSE_RESERVE if DAILY_NOTE_LIMIT > CLOSE_RESERVE else 0
+    if daily_writes >= DAILY_NOTE_LIMIT - reserve:
+        return Decision(
+            False,
+            "Saving notes is paused for today. Closing the notes from this visit still works.",
+        )
+    return Decision(True, "")
+
+
+def cleanup_ids(notes: list[Note], *, now: datetime, max_delete: int = CLEANUP_MAX_DELETE) -> Decision | list[str]:
+    """Visitor notes older than 7 days. Owner seeds are skipped. Too many aborts."""
+    cutoff = now - CLEANUP_AGE
+    matched: list[str] = []
+    for note in notes:
+        if is_owner_record(note):
+            continue
+        if note.session_id.startswith("owner-"):
+            continue
+        if note.created_at >= cutoff:
+            continue
+        matched.append(note.note_id)
+    if len(matched) > max_delete:
+        return Decision(False, "delete-bound")
+    return matched
+
+
+class MemoryStore:
+    """Test double. The app does not use it when Neon is unset."""
+
+    def __init__(self) -> None:
+        self.notes: dict[str, Note] = {}
+        self.ledger: dict[str, int] = {}
+
+    def insert(self, note: Note) -> None:
+        self.notes[note.note_id] = note
+
+    def all_notes(self) -> list[Note]:
+        return list(self.notes.values())
+
+    def open_for(self, session_id: str) -> list[Note]:
+        return [note for note in self.notes.values() if note.session_id == session_id and note.closed_at is None]
+
+    def close(self, note_id: str, session_id: str, when: datetime) -> bool:
+        note = self.notes.get(note_id)
+        if note is None or note.session_id != session_id or is_owner_record(note):
+            return False
+        self.notes[note_id] = Note(
+            note.note_id,
+            note.session_id,
+            note.week,
+            note.body,
+            note.created_at,
+            when,
+            note.owner_seed,
+        )
+        return True
+
+    def delete_ids(self, ids: list[str]) -> int:
+        removed = 0
+        for note_id in ids:
+            note = self.notes.get(note_id)
+            if note is None or is_owner_record(note):
+                continue
+            del self.notes[note_id]
+            removed += 1
+        return removed
+
+    def daily(self, day: str) -> int:
+        return int(self.ledger.get(day, 0))
+
+    def add_daily(self, day: str) -> int:
+        self.ledger[day] = self.daily(day) + 1
+        return self.ledger[day]
+
+
+class NeonNotes:
+    """Thin Neon writer. ``connect`` returns a context manager with a cursor."""
+
+    def __init__(self, connect: Callable[[], Any]) -> None:
+        self._connect = connect
+
+    def ensure(self) -> None:
+        with self._connect() as conn:
+            cur = conn.cursor()
+            cur.execute(NOTE_SQL)
+            cur.execute(LEDGER_SQL)
+            conn.commit()
+
+    def insert(self, note: Note) -> None:
+        with self._connect() as conn:
+            cur = conn.cursor()
+            cur.execute(
+                """
+                INSERT INTO tour_notes (note_id, session_id, week, body, created_at, closed_at, owner_seed)
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
+                ON CONFLICT (note_id) DO NOTHING
+                """,
+                (note.note_id, note.session_id, note.week, note.body, note.created_at, note.closed_at, note.owner_seed),
+            )
+            conn.commit()
+
+    def open_for(self, session_id: str) -> list[Note]:
+        with self._connect() as conn:
+            cur = conn.cursor()
+            cur.execute(
+                """
+                SELECT note_id, session_id, week, body, created_at, closed_at, owner_seed
+                FROM tour_notes
+                WHERE session_id = %s AND closed_at IS NULL
+                """,
+                (session_id,),
+            )
+            rows = cur.fetchall()
+        return [_row(row) for row in rows]
+
+    def close(self, note_id: str, session_id: str, when: datetime) -> bool:
+        with self._connect() as conn:
+            cur = conn.cursor()
+            cur.execute(
+                """
+                UPDATE tour_notes
+                SET closed_at = %s
+                WHERE note_id = %s AND session_id = %s AND owner_seed = FALSE AND closed_at IS NULL
+                """,
+                (when, note_id, session_id),
+            )
+            changed = int(getattr(cur, "rowcount", 0) or 0)
+            conn.commit()
+        return changed == 1
+
+    def stale_visitor(self, before: datetime) -> list[Note]:
+        with self._connect() as conn:
+            cur = conn.cursor()
+            cur.execute(
+                """
+                SELECT note_id, session_id, week, body, created_at, closed_at, owner_seed
+                FROM tour_notes
+                WHERE owner_seed = FALSE
+                  AND session_id <> %s
+                  AND session_id NOT LIKE 'owner-%%'
+                  AND created_at < %s
+                """,
+                (OWNER_SEED_SESSION, before),
+            )
+            rows = cur.fetchall()
+        return [_row(row) for row in rows]
+
+    def delete_ids(self, ids: list[str]) -> int:
+        if not ids:
+            return 0
+        with self._connect() as conn:
+            cur = conn.cursor()
+            cur.execute(
+                """
+                DELETE FROM tour_notes
+                WHERE note_id = ANY(%s)
+                  AND owner_seed = FALSE
+                  AND session_id <> %s
+                """,
+                (list(ids), OWNER_SEED_SESSION),
+            )
+            changed = int(getattr(cur, "rowcount", 0) or 0)
+            conn.commit()
+        return changed
+
+    def daily(self, day: str) -> int:
+        with self._connect() as conn:
+            cur = conn.cursor()
+            cur.execute("SELECT writes FROM tour_ledger WHERE day = %s", (day,))
+            row = cur.fetchone()
+        if not row:
+            return 0
+        return int(row[0])
+
+    def add_daily(self, day: str) -> int:
+        with self._connect() as conn:
+            cur = conn.cursor()
+            cur.execute(
+                """
+                INSERT INTO tour_ledger (day, writes) VALUES (%s, 1)
+                ON CONFLICT (day) DO UPDATE SET writes = tour_ledger.writes + 1
+                RETURNING writes
+                """,
+                (day,),
+            )
+            row = cur.fetchone()
+            conn.commit()
+        return int(row[0]) if row else 0
+
+
+def _row(row: Any) -> Note:
+    return Note(
+        note_id=str(row[0]),
+        session_id=str(row[1]),
+        week=int(row[2]),
+        body=str(row[3]),
+        created_at=row[4],
+        closed_at=row[5],
+        owner_seed=bool(row[6]),
+    )
+
+
+def save_note(store: Any, *, session_id: str, week: int, body: str, owner: bool, session_writes: int, now: datetime) -> Decision:
+    if not session_id:
+        return Decision(False, "This visit has no session yet.")
+    if not owner and (session_id.startswith("owner-") or session_id == OWNER_SEED_SESSION):
+        return Decision(False, "That session id is reserved.")
+    day = now.astimezone(timezone.utc).date().isoformat()
+    daily = 0 if owner else int(store.daily(day))
+    decision = allow_write(owner=owner, session_writes=session_writes, daily_writes=daily, close=False)
+    if not decision.ok:
+        return decision
+    note_id = secrets.token_hex(8)
+    store.insert(
+        Note(
+            note_id=note_id,
+            session_id=session_id if not owner else (session_id if session_id.startswith("owner-") else f"owner-{session_id}"),
+            week=week,
+            body=body,
+            created_at=now,
+            owner_seed=False,
+        )
+    )
+    if not owner:
+        store.add_daily(day)
+    return Decision(True, f"Saved note {note_id}.")
+
+
+def resolve_session(store: Any, *, session_id: str, owner: bool, session_writes: int, now: datetime) -> Decision:
+    """Close this session's open notes. The daily cap does not apply."""
+    if not session_id:
+        return Decision(False, "This visit has no session yet.")
+    gate = allow_write(owner=owner, session_writes=session_writes, daily_writes=10**9, close=True)
+    if not gate.ok:
+        return gate
+    target = session_id if not owner else (session_id if session_id.startswith("owner-") else f"owner-{session_id}")
+    closed = 0
+    for note in store.open_for(target):
+        if not can_touch(note, target, owner=owner):
+            continue
+        if store.close(note.note_id, target, now):
+            closed += 1
+    return Decision(True, f"Closed {closed} notes from this visit.")
+
+
+def run_cleanup(store: Any, *, now: datetime | None = None, max_delete: int = CLEANUP_MAX_DELETE) -> dict[str, Any]:
+    moment = now or datetime.now(timezone.utc)
+    if hasattr(store, "stale_visitor"):
+        found = list(store.stale_visitor(moment - CLEANUP_AGE))
+    else:
+        found = list(store.all_notes())
+    plan = cleanup_ids(found, now=moment, max_delete=max_delete)
+    if isinstance(plan, Decision):
+        return {"ok": False, "action": "aborted", "deleted": [], "count": 0, "error": plan.message}
+    deleted = store.delete_ids(plan) if plan else 0
+    return {"ok": True, "action": "deleted", "deleted": list(plan), "count": deleted}
