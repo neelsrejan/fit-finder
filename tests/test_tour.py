@@ -85,6 +85,17 @@ def test_visitor_copy_has_no_raw_fields_and_the_banner_matches_the_connection():
     )
     assert "not in the public catalog" in story
     assert "6" in story and "8" in story
+    item_story = size_story(
+        {
+            "ordered_size": 8,
+            "recommended_size": 8,
+            "fit_class": "fit",
+            "confidence": 0.7,
+            "history": "item",
+        },
+        [{"n_reviews": 6}, {"n_reviews": 12}],
+    )
+    assert "18" not in item_story
     table = str(
         simulated_rows(
             {

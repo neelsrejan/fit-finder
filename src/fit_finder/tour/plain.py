@@ -20,7 +20,7 @@ def review_banner(*, rows: int, notes_connected: bool, synthetic: bool) -> str:
     """Week 1 only. Do not call the API database Neon when saving is not connected."""
     if synthetic:
         return (
-            "CI fallback. These rows are synthetic. They are not the public reviews. "
+            "These rows are a practice set. They are not the public reviews. "
             "Saving a note is not connected in this demo."
         )
     if notes_connected:
@@ -61,7 +61,6 @@ def size_story(prediction: dict | None, recommendations: list[dict]) -> str:
     suggested = float(prediction["recommended_size"])
     word = str(prediction["fit_class"])
     confidence = float(prediction["confidence"])
-    reviews = sum(int(row.get("n_reviews") or 0) for row in recommendations)
     history = str(prediction.get("history") or "")
     if history == "category_fallback":
         basis = (
@@ -69,7 +68,7 @@ def size_story(prediction: dict | None, recommendations: list[dict]) -> str:
             "for this category, not reviews of this exact dress."
         )
     elif history == "item":
-        basis = f"Reviewers of this item left {reviews:,} reviews."
+        basis = "This item has public reviews, so the call uses that item's history, not the similar-item list."
     elif history == "synthetic_fixture":
         basis = "This score uses the practice fixture, not the public catalog."
     else:
@@ -164,5 +163,5 @@ def simulated_rows(walk: dict[str, Any]) -> list[dict[str, str]]:
 POWER_BI_PARAGRAPH = (
     "Power BI isn't connected in this demo. "
     "A free license can't publish a public link. "
-    "The dashboard files are in the repository."
+    "A write-up is on the learning site."
 )

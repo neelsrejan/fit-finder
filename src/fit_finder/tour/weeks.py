@@ -33,7 +33,7 @@ WEEKS: tuple[Week, ...] = (
         sections=("The question", "The reviews"),
         gloss=(
             ("Fit", "The word the reviewer used. It is not a return."),
-            ("Neon", "The database that holds those public reviews."),
+            ("Public reviews", "The training table for the size call, read through the API."),
         ),
     ),
     Week(

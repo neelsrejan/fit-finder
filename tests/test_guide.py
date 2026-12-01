@@ -293,8 +293,9 @@ def test_streamlit_app_walks_four_weeks(monkeypatch):
     _click(app, "Show me the reviews").run()
     assert not app.exception, app.exception
     shown = _visible(app)
-    assert "synthetic" in shown.lower()
+    assert "practice set" in shown.lower()
     assert "275,334" not in shown
+    assert "Neon" not in shown
     for week, label in (
         (2, "Show me the size call"),
         (3, "Show me what to trust"),

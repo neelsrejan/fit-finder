@@ -594,7 +594,7 @@ def _save(state: TourState, week_number: int) -> None:
             if result.ok:
                 st.session_state.tour_writes = int(st.session_state.tour_writes) + 1
     except Exception:
-        text = "Neon did not accept that note."
+        text = "The note was not saved."
     finally:
         st.session_state.tour_busy = False
     _put(remember(state, action="save", text=text))
@@ -619,7 +619,7 @@ def _resolve(state: TourState) -> None:
             )
             text = result.message
     except Exception:
-        text = "Neon did not close the notes from this visit."
+        text = "The notes from this visit were not closed."
     finally:
         st.session_state.tour_busy = False
     _put(remember(state, action="resolve", text=text))
@@ -643,7 +643,6 @@ def _mark_scroll(state: TourState) -> None:
 def _complete_show(state: TourState, backend: str) -> TourState:
     guide = GuideState()
     st.session_state.tour_pending_show = True
-    st.caption(f"Loading week {state.week}. Other buttons stay usable.")
     try:
         with st.spinner(f"Loading week {state.week}…"):
             _walk(guide, backend)
