@@ -222,13 +222,26 @@ def test_charts_use_the_walkthrough_numbers():
     assert list(mix.data[0].y) == [10, 3, 2]
     metrics = json.loads((ROOT / "docs" / "metrics" / "size_model.json").read_text())
     chart = logloss_figure(metrics)
-    assert list(chart.data[0].x) == ["majority", "logistic", "lightgbm"]
+    assert list(chart.data[0].x) == [
+        "Always guess the most common word",
+        "Simple scoring model",
+        "Boosted trees model",
+    ]
+    assert "log loss" not in chart.layout.title.text.lower()
+    assert chart.layout.yaxis.title.text.startswith("Average miss")
     assert chart.data[0].marker.color[1] == "#0B3A5B"
     frame = comparison_frame(metrics)
-    assert list(frame["model"]) == ["majority", "logistic", "lightgbm"]
+    assert list(frame["Approach"]) == [
+        "Always guess the most common word",
+        "Simple scoring model",
+        "Boosted trees model",
+    ]
+    assert list(frame["Picked"]) == ["No", "Yes", "No"]
+    assert "275,334" not in str(frame)
     experiment = json.loads((ROOT / "docs" / "metrics" / "ab_simulated.json").read_text())
     bars = experiment_figure(experiment)
     assert "Simulated" in bars.layout.title.text
+    assert bars.layout.yaxis.title.text == "Simulated return rate"
     assert list(bars.data[0].y) == [experiment["return_rate_no_recs"], experiment["return_rate_recs"]]
 
 
@@ -296,6 +309,7 @@ def test_streamlit_app_walks_four_weeks(monkeypatch):
     assert "practice set" in shown.lower()
     assert "275,334" not in shown
     assert "Neon" not in shown
+    assert "saving a note" not in shown.lower()
     for week, label in (
         (2, "Show me the size call"),
         (3, "Show me what to trust"),
@@ -305,6 +319,12 @@ def test_streamlit_app_walks_four_weeks(monkeypatch):
         assert not app.exception, app.exception
         assert f"Week {week} of 4" in _visible(app)
         assert label in _visible(app)
+        if week == 2:
+            _click(app, label).run()
+            called = _visible(app)
+            assert "The size call for this shopper is below." in called
+            assert "logistic" not in called.lower()
+            assert "Calibrated" not in called
     _click(app, "Show me the recommendation").run()
     assert not app.exception, app.exception
     assert "Simulated shoppers" in _visible(app)
@@ -315,8 +335,73 @@ def test_streamlit_app_walks_four_weeks(monkeypatch):
     assert "Resolve" in resolved
     _click(app, "Finish").run()
     assert not app.exception, app.exception
-    assert "You finished the four weeks" in _visible(app)
-    assert _scheme() not in _visible(app)
+    finished = _visible(app)
+    assert "You finished the four weeks" in finished
+    assert "Nothing from this visit was saved" in finished
+    assert _scheme() not in finished
+
+
+def test_api_attempt_stops_when_the_budget_is_spent():
+    import time
+
+    from fit_finder.guide.client import GuideSourceError
+
+    calls = {"n": 0}
+
+    class Slow:
+        def request(self, method, url, json=None, timeout=None):
+            calls["n"] += 1
+            time.sleep(0.15)
+            return httpx.Response(200, json={"status": "ok"})
+
+        def close(self):
+            return None
+
+    with pytest.raises(GuideSourceError):
+        load_walkthrough(
+            get_case("rivet_dress"),
+            backend="api",
+            api_base="https://example.test",
+            timeout=0.05,
+            client=Slow(),
+            root=ROOT,
+        )
+    assert calls["n"] == 1
+
+
+def test_a_late_timeout_uses_the_saved_copy():
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path == "/health":
+            return httpx.Response(
+                200,
+                json={"status": "ok", "reviews_host": "neon", "hosted_rows": 275334, "training_rows": 275334},
+            )
+        if path == "/data/profile":
+            return httpx.Response(
+                200,
+                json={
+                    "profile": {"rows": 275334, "review_text_column": False},
+                    "reviews_host": "neon",
+                    "hosted_rows": 275334,
+                },
+            )
+        raise httpx.TimeoutException("timed out")
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    walk = load_walkthrough(
+        get_case("rivet_dress"),
+        backend="auto",
+        api_base="https://example.test",
+        client=client,
+        root=ROOT,
+        timeout=15,
+    )
+    assert walk["backend"] == "public_artifact"
+    assert walk["waking"] is True
+    assert walk["prediction"]["ordered_size"] == 8
+    assert walk["prediction"]["recommended_size"] == 6
+    assert "Live Neon" not in walk["banner"]
 
 
 def _visible(app) -> str:

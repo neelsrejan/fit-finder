@@ -71,8 +71,13 @@ def test_visitor_copy_has_no_raw_fields_and_the_banner_matches_the_connection():
     assert "demo-store" not in blob
     assert "Size considered" in blob
     banner = review_banner(rows=275334, notes_connected=False, synthetic=False)
+    assert "275,334" in banner
     assert "Live Neon" not in banner
-    assert "not connected" in banner
+    assert "Saving" not in banner
+    assert "not connected" not in banner
+    practice = review_banner(rows=12, notes_connected=False, synthetic=True)
+    assert "practice set" in practice.lower()
+    assert "Saving" not in practice
     story = size_story(
         {
             "ordered_size": 8,
@@ -85,6 +90,29 @@ def test_visitor_copy_has_no_raw_fields_and_the_banner_matches_the_connection():
     )
     assert "not in the public catalog" in story
     assert "6" in story and "8" in story
+    assert "not a count of reviews of this dress" in story
+    from fit_finder.tour.plain import model_note, trust_sentence
+
+    trust = trust_sentence(
+        {
+            "ordered_size": 8,
+            "recommended_size": 6,
+            "fit_class": "fit",
+            "confidence": 0.78,
+            "history": "category_fallback",
+        }
+    )
+    assert "less accurate" in trust
+    assert "not a claim" in trust
+    assert "6" in trust and "8" in trust
+    note = model_note(0.6925222249456201)
+    assert "0.69" in note
+    assert "logistic" not in note.lower()
+    assert "calibrat" not in note.lower()
+    assert "log loss" not in note.lower()
+    from fit_finder.tour.plain import training_line
+
+    assert training_line(275334).endswith("275,334.")
     item_story = size_story(
         {
             "ordered_size": 8,
@@ -102,7 +130,7 @@ def test_visitor_copy_has_no_raw_fields_and_the_banner_matches_the_connection():
                 "experiment": {
                     "return_rate_no_recs": 0.3,
                     "return_rate_recs": 0.2,
-                    "illustrative_dollars": 10,
+                    "illustrative_dollars": 4640,
                 },
                 "hm": {"content": {"hit_rate": 0.5}, "collaborative_filtering": {"hit_rate": 0.1}},
             }
@@ -110,6 +138,13 @@ def test_visitor_copy_has_no_raw_fields_and_the_banner_matches_the_connection():
     )
     assert "fact_model_score" not in table
     assert "_" not in table
+    assert "$4,640" in table
+    page = (ROOT / "analytics" / "powerbi" / "public.html").read_text()
+    assert "analytics/" not in page
+    from fit_finder.tour.plain import POWER_BI_PARAGRAPH
+
+    assert "Power BI" not in POWER_BI_PARAGRAPH
+    assert "repository" not in POWER_BI_PARAGRAPH.lower()
 
 
 def test_caption_and_banner_colors_clear_aa():

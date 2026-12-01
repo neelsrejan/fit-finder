@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -474,12 +475,21 @@ def _api(
 
     own = client is None
     http = client or httpx.Client()
+    # `timeout` is the whole attempt, not a fresh wait for every call.
+    deadline = time.monotonic() + float(timeout)
+
+    def left() -> float:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise GuideSourceError("The free server did not answer in time.")
+        return remaining
+
     try:
-        health = _request(http, "GET", f"{api_base}/health", None, timeout)
-        profile_body = _request(http, "GET", f"{api_base}/data/profile", None, timeout)
+        health = _request(http, "GET", f"{api_base}/health", None, left())
+        profile_body = _request(http, "GET", f"{api_base}/data/profile", None, left())
         payload = predict_body(case, size)
         try:
-            prediction = _request(http, "POST", f"{api_base}/predict-size", payload, timeout)
+            prediction = _request(http, "POST", f"{api_base}/predict-size", payload, left())
             call_error = None
         except GuideSourceError as exc:
             prediction = None
@@ -487,7 +497,7 @@ def _api(
         recommended = None if prediction is None else prediction.get("recommended_size")
         rec_body = recommend_body(case, size, recommended)
         try:
-            recs = _request(http, "POST", f"{api_base}/recommend", rec_body, timeout)
+            recs = _request(http, "POST", f"{api_base}/recommend", rec_body, left())
             recommendations = list(recs.get("items") or [])
             recommend_note = str(recs.get("note") or "")
         except GuideSourceError as exc:
@@ -496,12 +506,15 @@ def _api(
             extra = redact(str(exc))
             call_error = extra if call_error is None else f"{call_error} {extra}"
         try:
-            limits = _request(http, "GET", f"{api_base}/limits", None, timeout)
+            limits = _request(http, "GET", f"{api_base}/limits", None, left())
         except GuideSourceError:
             limits = _local_limits()
     finally:
         if own:
             http.close()
+
+    if prediction is None:
+        raise GuideSourceError("The free server did not answer in time.")
 
     profile = dict(profile_body.get("profile") or {})
     reviews_host = str(profile_body.get("reviews_host") or health.get("reviews_host") or "not_configured")

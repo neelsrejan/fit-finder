@@ -17,17 +17,13 @@ _REQUEST_LABELS = {
 
 
 def review_banner(*, rows: int, notes_connected: bool, synthetic: bool) -> str:
-    """Week 1 only. Do not call the API database Neon when saving is not connected."""
+    """Week 1 only. Saving is reported under the Save button, after it is pressed."""
+    del notes_connected
     if synthetic:
-        return (
-            "These rows are a practice set. They are not the public reviews. "
-            "Saving a note is not connected in this demo."
-        )
-    if notes_connected:
-        return f"This demo can read and save against the public review table. {int(rows):,} reviews."
+        return "These rows are a practice set. They are not the public reviews."
     return (
         f"The size model was trained on {int(rows):,} public reviews. "
-        "This page reads them through the API. Saving a note is not connected in this demo."
+        "This page reads them through the API."
     )
 
 
@@ -55,6 +51,7 @@ def item_rows(recommendations: list[dict]) -> list[dict[str, str]]:
 
 
 def size_story(prediction: dict | None, recommendations: list[dict]) -> str:
+    del recommendations
     if not prediction:
         return "The size call did not return, so there is no suggestion."
     ordered = float(prediction["ordered_size"])
@@ -62,11 +59,13 @@ def size_story(prediction: dict | None, recommendations: list[dict]) -> str:
     word = str(prediction["fit_class"])
     confidence = float(prediction["confidence"])
     history = str(prediction.get("history") or "")
+    label = (
+        f"The word for the size she is holding, {ordered:g}, is {word}. "
+        f"{confidence:.0%} of the model's chance sits on that word. "
+        "That chance is a label for the size she is holding, not a count of reviews of this dress."
+    )
     if history == "category_fallback":
-        basis = (
-            "This dress is not in the public catalog, so the call uses the usual fit size "
-            "for this category, not reviews of this exact dress."
-        )
+        basis = "This dress is not in the public catalog, so the call does not use reviews of this exact dress."
     elif history == "item":
         basis = "This item has public reviews, so the call uses that item's history, not the similar-item list."
     elif history == "synthetic_fixture":
@@ -75,27 +74,64 @@ def size_story(prediction: dict | None, recommendations: list[dict]) -> str:
         basis = "The call has no item history."
     if suggested < ordered:
         move = (
-            f"A smaller nearby size has a higher chance of the word fit, "
-            f"so the suggestion is {suggested:g} instead of the {ordered:g} she is holding."
+            f"For a shopper with her height and weight, the call suggests {suggested:g} "
+            f"instead of the {ordered:g} she is holding, because a smaller nearby size "
+            "has a higher chance of the word fit."
         )
     elif suggested > ordered:
         move = (
-            f"A larger nearby size has a higher chance of the word fit, "
-            f"so the suggestion is {suggested:g} instead of the {ordered:g} she is holding."
+            f"For a shopper with her height and weight, the call suggests {suggested:g} "
+            f"instead of the {ordered:g} she is holding, because a larger nearby size "
+            "has a higher chance of the word fit."
         )
     else:
-        move = f"The size she is holding, {ordered:g}, already has the highest chance of the word fit."
-    return (
-        f"The size she is holding looks like {word}. "
-        f"{confidence:.0%} of the chance sits on that word. {basis} {move}"
+        move = f"The call suggests the size she is holding, {ordered:g}."
+    return f"{label} {basis} {move}"
+
+
+def trust_sentence(prediction: dict | None = None) -> str:
+    """The held-out size check, reconciled with this shopper's suggestion."""
+    check = (
+        "On reviews the model did not train on, suggesting a nearby size was less accurate "
+        "than always suggesting the size most reviewers said fit."
     )
+    if not prediction:
+        return check
+    ordered = float(prediction["ordered_size"])
+    suggested = float(prediction["recommended_size"])
+    if suggested == ordered:
+        return check + f" For this shopper the search stays on {ordered:g}, the size she is holding."
+    return (
+        check
+        + f" The suggestion of {suggested:g} is that nearby-size search for a shopper with her height and weight, "
+        + f"not a claim that {suggested:g} beat the usual size on those reviews. "
+        + f"The {ordered:g} she is holding is still called fit. That word is a different question from which size to suggest."
+    )
+
+
+def model_note(average_miss: float) -> str:
+    return (
+        "The size model is a simple scoring model. "
+        "Its confidence numbers were checked against what reviewers actually said. "
+        f"Average miss {float(average_miss):.2f}. Lower is better."
+    )
+
+
+def training_line(rows: int | None) -> str:
+    if rows is None:
+        return "Checked on reviews the model did not train on."
+    return f"Checked on reviews the model did not train on. Training rows {int(rows):,}."
+
+
+SHOW_CALL = "The size call for this shopper is below."
+UNSAVED_VISIT = (
+    "Nothing from this visit was saved, and the visit was not closed, "
+    "because saving is not connected in this demo."
+)
 
 
 def nudge_sentence() -> str:
-    return (
-        "On the held-out reviews, suggesting a nearby size was less accurate "
-        "than always suggesting the size that most reviewers said fit."
-    )
+    return trust_sentence(None)
 
 
 def simulated_rows(walk: dict[str, Any]) -> list[dict[str, str]]:
@@ -114,7 +150,7 @@ def simulated_rows(walk: dict[str, Any]) -> list[dict[str, str]]:
         },
         {
             "What": "Illustrative dollars",
-            "Number": f"{experiment['illustrative_dollars']:.0f}",
+            "Number": f"${float(experiment['illustrative_dollars']):,.0f}",
             "Kind": "Simulated shoppers",
         },
         {
@@ -161,7 +197,7 @@ def simulated_rows(walk: dict[str, Any]) -> list[dict[str, str]]:
 
 
 POWER_BI_PARAGRAPH = (
-    "Power BI isn't connected in this demo. "
-    "A free license can't publish a public link. "
+    "The chart tool is not connected in this demo. "
+    "A free account cannot share a public link. "
     "A write-up is on the learning site."
 )

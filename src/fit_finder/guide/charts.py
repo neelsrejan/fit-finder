@@ -82,13 +82,26 @@ def fit_rate_figure(recommendations: list[dict]) -> go.Figure:
     return _finish(fig, "Historical fit rate of the ranked items")
 
 
+APPROACH_LABELS = {
+    "majority": "Always guess the most common word",
+    "logistic": "Simple scoring model",
+    "lightgbm": "Boosted trees model",
+}
+
+
 def logloss_figure(metrics: dict) -> go.Figure:
     chosen = metrics["chosen_model"]
-    names = ["majority", "logistic", "lightgbm"]
+    names = list(APPROACH_LABELS)
     values = [float(metrics["test"][name]["log_loss"]) for name in names]
     colors = [NAVY if name == chosen else "#9BB4C4" for name in names]
-    fig = go.Figure(go.Bar(x=names, y=values, marker_color=colors))
-    return _finish(fig, "Held-out test log loss (lower is the selection rule)")
+    fig = go.Figure(
+        go.Bar(x=[APPROACH_LABELS[name] for name in names], y=values, marker_color=colors)
+    )
+    fig = _finish(fig, "How often each approach misses (lower is better)")
+    fig.update_layout(margin=dict(b=110))
+    fig.update_xaxes(tickangle=-28)
+    fig.update_yaxes(title=dict(text="Average miss (lower is better)", font=dict(color=INK, size=16)))
+    return fig
 
 
 def experiment_figure(experiment: dict) -> go.Figure:
@@ -99,8 +112,12 @@ def experiment_figure(experiment: dict) -> go.Figure:
             marker_color=[SAND, NAVY],
         )
     )
-    fig.update_yaxes(tickformat=".0%")
-    return _finish(fig, "Simulated return rate by arm")
+    fig = _finish(fig, "Simulated return rate by arm")
+    fig.update_yaxes(
+        title=dict(text="Simulated return rate", font=dict(color=INK, size=16)),
+        tickformat=".0%",
+    )
+    return fig
 
 
 def comparison_frame(metrics: dict) -> pd.DataFrame:
@@ -109,12 +126,12 @@ def comparison_frame(metrics: dict) -> pd.DataFrame:
         block = metrics["test"][name]
         rows.append(
             {
-                "model": name,
-                "chosen": "yes" if name == metrics["chosen_model"] else "",
-                "log_loss": round(float(block["log_loss"]), 4),
-                "accuracy": round(float(block["accuracy"]), 4),
-                "macro_f1": round(float(block["macro_f1"]), 4),
-                "ece": round(float(block["ece"]), 4),
+                "Approach": APPROACH_LABELS[name],
+                "Picked": "Yes" if name == metrics["chosen_model"] else "No",
+                "Average miss": f"{float(block['log_loss']):.2f}",
+                "Called correctly": f"{float(block['accuracy']):.0%}",
+                "Balance across words": f"{float(block['macro_f1']):.0%}",
+                "Confidence check": f"{float(block['ece']):.2f}",
             }
         )
     return pd.DataFrame(rows)

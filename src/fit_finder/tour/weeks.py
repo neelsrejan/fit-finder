@@ -48,7 +48,7 @@ WEEKS: tuple[Week, ...] = (
         sections=("The size she is considering", "The size call"),
         gloss=(
             ("Confidence", "The chance the model gives to the word it picked."),
-            ("Calibrated", "A 70% confidence is right about 70% of the time on the test set."),
+            ("Nearby size", "A size next to the one she is holding. The call may suggest it for her height and weight."),
         ),
     ),
     Week(
@@ -63,7 +63,7 @@ WEEKS: tuple[Week, ...] = (
         sections=("Similar items", "Was the model any good"),
         gloss=(
             ("Fit rate", "The share of public reviews that said fit. It is not a return rate."),
-            ("Log loss", "How far the probabilities were from the true word. Lower is better."),
+            ("Average miss", "How far the chances were from the word the reviewer used. Lower is better."),
         ),
     ),
     Week(
