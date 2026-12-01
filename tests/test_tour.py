@@ -53,6 +53,54 @@ def _contrast(left: str, right: str) -> float:
     return (lighter + 0.05) / (darker + 0.05)
 
 
+def test_visitor_copy_has_no_raw_fields_and_the_banner_matches_the_connection():
+    from fit_finder.tour.plain import request_rows, review_banner, simulated_rows, size_story
+
+    rows = request_rows(
+        {
+            "category": "dress",
+            "size_index": 8,
+            "source": "demo-store",
+            "item_id": "demo-dress-1",
+            "height_in": 65,
+            "weight_lbs": 140,
+        }
+    )
+    blob = str(rows)
+    assert "_" not in blob
+    assert "demo-store" not in blob
+    assert "Size considered" in blob
+    banner = review_banner(rows=275334, notes_connected=False, synthetic=False)
+    assert "Live Neon" not in banner
+    assert "not connected" in banner
+    story = size_story(
+        {
+            "ordered_size": 8,
+            "recommended_size": 6,
+            "fit_class": "fit",
+            "confidence": 0.78,
+            "history": "category_fallback",
+        },
+        [],
+    )
+    assert "not in the public catalog" in story
+    assert "6" in story and "8" in story
+    table = str(
+        simulated_rows(
+            {
+                "experiment": {
+                    "return_rate_no_recs": 0.3,
+                    "return_rate_recs": 0.2,
+                    "illustrative_dollars": 10,
+                },
+                "hm": {"content": {"hit_rate": 0.5}, "collaborative_filtering": {"hit_rate": 0.1}},
+            }
+        )
+    )
+    assert "fact_model_score" not in table
+    assert "_" not in table
+
+
 def test_caption_and_banner_colors_clear_aa():
     assert _contrast(INK, PAGE_BG) >= 4.5
     assert _contrast(BANNER_FG, BANNER_BG) >= 4.5

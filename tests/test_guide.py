@@ -306,13 +306,16 @@ def test_streamlit_app_walks_four_weeks(monkeypatch):
         assert label in _visible(app)
     _click(app, "Show me the recommendation").run()
     assert not app.exception, app.exception
-    assert "SIMULATED" in _visible(app)
+    assert "Simulated shoppers" in _visible(app)
     _click(app, "Resolve").run()
     assert not app.exception, app.exception
     resolved = _visible(app)
-    assert "Neon is not configured" in resolved
+    assert "Nothing to close: saving is not connected in this demo" in resolved
     assert "Resolve" in resolved
-    assert _scheme() not in resolved
+    _click(app, "Finish").run()
+    assert not app.exception, app.exception
+    assert "You finished the four weeks" in _visible(app)
+    assert _scheme() not in _visible(app)
 
 
 def _visible(app) -> str:

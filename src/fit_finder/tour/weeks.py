@@ -100,6 +100,7 @@ class TourState:
     banner_week: int = 0
     banner_action: str = ""
     busy: bool = False
+    finished: bool = False
 
 
 def banner_text(state: TourState) -> str:
@@ -134,3 +135,11 @@ def next_week(state: TourState) -> TourState:
     if state.week >= 4:
         return replace(state, busy=False)
     return go_week(state, state.week + 1)
+
+
+def finish(state: TourState) -> TourState:
+    return replace(state, finished=True, busy=False, banner="", banner_week=0, banner_action="")
+
+
+def restart(state: TourState) -> TourState:
+    return TourState(session_id=state.session_id, owner=state.owner)
