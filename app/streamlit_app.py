@@ -50,12 +50,14 @@ from fit_finder.tour.plain import (
     NOT_CLOSED,
     NOT_SAVED,
     POWER_BI_PARAGRAPH,
+    SAVED_NOTICE,
     SHOW_CALL,
     UNSAVED_VISIT,
     item_rows,
     model_note,
     request_rows,
     review_banner,
+    short_suggestion,
     simulated_rows,
     size_story,
     training_line,
@@ -298,20 +300,18 @@ def _reviews(walk: dict) -> None:
     c1.metric("Reviews", f'{int(profile["rows"]):,}')
     c2.metric("Shoppers", f'{int(profile.get("users") or 0):,}')
     c3.metric("Items", f'{int(profile.get("items") or 0):,}')
-    if host == "neon" and profile.get("hosted_rows") is not None and os.environ.get("FIT_FINDER_DATABASE_URL", "").strip():
-        c4.metric("Reviews in the database", f'{int(profile["hosted_rows"]):,}')
+    if host == "synthetic" or walk.get("backend") == "synthetic":
+        c4.metric("Copy", "Practice set")
+    elif walk.get("backend") == "api":
+        c4.metric("Copy", "Live server")
     else:
-        c4.metric("Where the rows are", "Practice file" if host == "synthetic" else "Public file")
+        c4.metric("Copy", "Saved copy")
     st.plotly_chart(fit_mix_figure(profile), width="stretch", config={"displayModeBar": False})
     sources = profile.get("by_source") or {}
     names = {"renttherunway": "Rent the Runway", "modcloth": "ModCloth"}
     if sources:
         bits = ", ".join(f"{names.get(str(name), str(name))} {int(count):,}" for name, count in sources.items())
         st.caption(f"Sources: {bits}. Review text is not stored.")
-    if walk.get("waking"):
-        st.info("The free server did not answer. This is the committed public file, the same training table the API serves when it is awake.")
-        if walk.get("api_error"):
-            st.caption(redact(str(walk["api_error"])))
 
 
 def _size(walk: dict) -> None:
@@ -322,7 +322,6 @@ def _size(walk: dict) -> None:
 def _call(walk: dict) -> None:
     if walk.get("call_error") and walk.get("prediction") is None:
         st.error("The size call did not return. Nothing on this step was invented as a prediction.")
-        st.caption(redact(str(walk["call_error"])))
         return
     prediction = walk["prediction"]
     st.write(size_story(prediction, walk.get("recommendations") or []))
@@ -336,8 +335,6 @@ def _similar(walk: dict) -> None:
     rows = walk["recommendations"]
     if not rows:
         st.info("No catalog rows for this category.")
-        if walk.get("call_error"):
-            st.caption(redact(str(walk["call_error"])))
         return
     st.plotly_chart(review_count_figure(rows), width="stretch", config={"displayModeBar": False})
     st.caption("Item 1 is the closest match. The bars are review counts, not a score of 100%.")
@@ -383,9 +380,7 @@ def _simulated(walk: dict) -> None:
 
 
 def _outcome(walk: dict) -> None:
-    prediction = walk.get("prediction")
-    st.write(size_story(prediction, walk.get("recommendations") or []))
-    st.caption(trust_sentence(prediction))
+    st.write(short_suggestion(walk.get("prediction")))
 
 
 _RENDER = {
@@ -570,6 +565,7 @@ def _render_week(number: int, walk: dict, guide: GuideState) -> None:
                 rows=int(walk["profile"]["rows"]),
                 notes_connected=notes_connected,
                 synthetic=walk.get("backend") == "synthetic",
+                saved=walk.get("backend") != "api",
             )
         )
         st.subheader("The question")
@@ -688,9 +684,7 @@ def _finish_screen(backend: str) -> None:
     guide = GuideState()
     with st.spinner(_loading(backend)):
         walk = _walk(guide, backend)
-    prediction = walk.get("prediction")
-    st.write(size_story(prediction, walk.get("recommendations") or []))
-    st.write(trust_sentence(prediction))
+    st.write(short_suggestion(walk.get("prediction")))
     if not os.environ.get("FIT_FINDER_DATABASE_URL", "").strip():
         st.write(UNSAVED_VISIT)
     if st.button("Start again", key="restart", type="primary"):
@@ -724,11 +718,15 @@ def _week_page(backend: str) -> None:
     if state.shown:
         with st.spinner(_loading(backend)):
             walk = _walk(guide, backend)
+        if state.week == 1 and walk.get("waking"):
+            st.info(SAVED_NOTICE)
         _render_week(state.week, walk, guide)
     if st.button("Save this week's note", key="save-note"):
         _save(state, state.week)
     if banner_text(state) and state.banner_action == "save":
         st.info(state.banner)
+    if state.week > 1 and st.button("Back", key="tour-back"):
+        _mark_scroll(go_week(state, state.week - 1))
     if state.week < 4:
         if st.button("Next", key=PRIMARY_KEY, type="primary"):
             _mark_scroll(next_week(state))
