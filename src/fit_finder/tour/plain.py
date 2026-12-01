@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
-NOT_SAVED = "Note not saved: saving is not connected in this demo"
-NOT_CLOSED = "Nothing to close: saving is not connected in this demo"
+NOT_SAVED = "Saving isn't turned on in this demo, so your note stays on this page."
+NOT_CLOSED = "Saving isn't turned on in this demo, so there is nothing to close."
 
 _REQUEST_LABELS = {
     "category": "Category",
@@ -72,21 +72,14 @@ def size_story(prediction: dict | None, recommendations: list[dict]) -> str:
         basis = "This score uses the practice fixture, not the public catalog."
     else:
         basis = "The call has no item history."
+    change = size_change(prediction)
     if suggested < ordered:
-        move = (
-            f"For a shopper with her height and weight, the call suggests {suggested:g} "
-            f"instead of the {ordered:g} she is holding, because a smaller nearby size "
-            "has a higher chance of the word fit."
-        )
+        why = "A smaller nearby size has a higher chance of the word fit for her height and weight."
     elif suggested > ordered:
-        move = (
-            f"For a shopper with her height and weight, the call suggests {suggested:g} "
-            f"instead of the {ordered:g} she is holding, because a larger nearby size "
-            "has a higher chance of the word fit."
-        )
+        why = "A larger nearby size has a higher chance of the word fit for her height and weight."
     else:
-        move = f"The call suggests the size she is holding, {ordered:g}."
-    return f"{label} {basis} {move}"
+        why = "That is already the size with the highest chance of the word fit."
+    return f"{label} {basis} {change} {why}"
 
 
 def trust_sentence(prediction: dict | None = None) -> str:
@@ -111,11 +104,18 @@ def trust_sentence(prediction: dict | None = None) -> str:
     )
 
 
-def short_suggestion(prediction: dict | None) -> str:
+def size_change(prediction: dict | None) -> str:
     if not prediction:
         return "There is no size suggestion."
+    ordered = float(prediction["ordered_size"])
     suggested = float(prediction["recommended_size"])
-    return f"Show her size {suggested:g}. Treat it as a nudge to check, not a promise."
+    if suggested == ordered:
+        return f"Keep size {ordered:g}."
+    return f"Change size {ordered:g} to {suggested:g}."
+
+
+def dollar_line(amount: float) -> str:
+    return f"The made-up shoppers illustrate ${float(amount):,.0f}. That is not money from a store."
 
 
 def model_note(average_miss: float) -> str:
@@ -131,9 +131,11 @@ def training_line(rows: int | None) -> str:
 
 SHOW_CALL = "The size call for this shopper is below."
 SAVED_NOTICE = "The free server did not answer in time, so these are the saved public reviews."
-UNSAVED_VISIT = (
-    "Nothing from this visit was saved, and the visit was not closed, "
-    "because saving is not connected in this demo."
+UNSAVED_VISIT = "Saving isn't turned on in this demo."
+APPROACH_CAPTION = (
+    "Most common word always picks the word reviewers use most. "
+    "Simple score is one weighted score. "
+    "Many small rules combines many small checks."
 )
 
 
@@ -174,7 +176,6 @@ def simulated_rows(walk: dict[str, Any]) -> list[dict[str, str]]:
 
 
 POWER_BI_PARAGRAPH = (
-    "The chart tool is not connected in this demo. "
-    "A free account cannot share a public link. "
-    "A write-up is on the learning site."
+    "There is no shared chart to open. "
+    "A free account cannot publish one, so the numbers stay on this page."
 )

@@ -94,7 +94,7 @@ def test_visitor_copy_has_no_raw_fields_and_the_banner_matches_the_connection():
         [],
     )
     assert "not in the public catalog" in story
-    assert "6" in story and "8" in story
+    assert "Change size 8 to 6." in story
     assert "not a count of reviews of this dress" in story
     from fit_finder.tour.plain import model_note, trust_sentence
 
@@ -149,10 +149,14 @@ def test_visitor_copy_has_no_raw_fields_and_the_banner_matches_the_connection():
     assert "$4,640" in table
     page = (ROOT / "analytics" / "powerbi" / "public.html").read_text()
     assert "analytics/" not in page
-    from fit_finder.tour.plain import POWER_BI_PARAGRAPH
+    from fit_finder.tour.plain import POWER_BI_PARAGRAPH, dollar_line, size_change
 
     assert "Power BI" not in POWER_BI_PARAGRAPH
     assert "repository" not in POWER_BI_PARAGRAPH.lower()
+    assert "hiring" not in POWER_BI_PARAGRAPH.lower()
+    assert dollar_line(4640) == "The made-up shoppers illustrate $4,640. That is not money from a store."
+    same = {"ordered_size": 8, "recommended_size": 6}
+    assert size_change(same) == "Change size 8 to 6."
 
 
 def test_caption_and_banner_colors_clear_aa():
