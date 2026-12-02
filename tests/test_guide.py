@@ -300,6 +300,23 @@ def test_hosted_shell_matches_the_invalid_agent_theme_and_has_no_secret():
     assert selected_backend() in {"auto", "api", "public_artifact", "synthetic"}
 
 
+def test_week_one_public_reviews_have_no_saved_copy_notice(monkeypatch):
+    pytest.importorskip("streamlit")
+    from streamlit.testing.v1 import AppTest
+
+    monkeypatch.setenv("FIT_FINDER_GUIDE_BACKEND", "public_artifact")
+    monkeypatch.delenv("FIT_FINDER_DATABASE_URL", raising=False)
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    monkeypatch.delenv("LLM_BACKEND", raising=False)
+    app = AppTest.from_file(str(ROOT / "app" / "streamlit_app.py"), default_timeout=120)
+    app.run()
+    assert not app.exception, app.exception
+    text = _visible(app)
+    assert "Week 1 of 4" in text
+    assert "saved copy" not in text.lower()
+    assert "275,334 public reviews" not in text
+
+
 def test_streamlit_app_walks_four_weeks(monkeypatch):
     pytest.importorskip("streamlit")
     from streamlit.testing.v1 import AppTest
