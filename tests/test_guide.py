@@ -307,6 +307,10 @@ def test_streamlit_app_walks_four_weeks(monkeypatch):
     text = _visible(app)
     assert "Week 1 of 4" in text
     assert "Show me the reviews" in text
+    assert "Change size" not in text
+    assert "Ask the agent" not in text
+    assert "This week's finding" not in text
+    assert "Save this week's note" not in text
     _click(app, "Show me the reviews").run()
     assert not app.exception, app.exception
     shown = _visible(app)
@@ -316,6 +320,9 @@ def test_streamlit_app_walks_four_weeks(monkeypatch):
     assert "saving a note" not in shown.lower()
     assert "through the API" not in shown
     assert "ReadTimeout" not in shown
+    assert "This week's finding" in shown
+    assert "Ask the agent" in shown
+    assert "saved wording" in shown.lower()
     for week, label in (
         (2, "Show me the size call"),
         (3, "Show me what to trust"),
@@ -331,6 +338,7 @@ def test_streamlit_app_walks_four_weeks(monkeypatch):
             assert "The size call for this shopper is below." in called
             assert "logistic" not in called.lower()
             assert "Calibrated" not in called
+            assert "Ask the agent" not in called
     _click(app, "Show me the recommendation").run()
     assert not app.exception, app.exception
     assert "Simulated shoppers" in _visible(app)
