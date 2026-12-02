@@ -707,3 +707,104 @@ def test_a_chart_question_uses_the_bars_and_rejects_an_invented_chance(monkeypat
     assert calls["n"] == 0
     assert forced.fallback is True
     assert "fit 80" in forced.text
+
+
+def _groq_reply(content: str):
+    import httpx
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"choices": [{"message": {"content": content}}]})
+
+    return httpx.MockTransport(handler)
+
+
+def test_worded_shares_and_invented_dollars_are_not_shown_as_live_answers(monkeypatch):
+    from fit_finder.tour.agent import advise, week_facts
+
+    monkeypatch.setenv("GROQ_API_KEY", "sk-test-key")
+    monkeypatch.delenv("LLM_BACKEND", raising=False)
+    monkeypatch.delenv("GROQ_MODEL", raising=False)
+    facts = week_facts(
+        1,
+        {
+            "profile": {
+                "rows": 120,
+                "users": 30,
+                "items": 24,
+                "fit": {"fit": 80, "small": 25, "large": 15},
+            },
+            "case": {"title": "Rivet dress", "category": "dress", "size_index": 8, "height_in": 65, "price": 128},
+            "prediction": {"recommended_size": 6},
+            "experiment": {"illustrative_dollars": 4640},
+        },
+        revealed=False,
+    )
+    share = advise(
+        facts,
+        "What does the fit chart show?",
+        transport=_groq_reply("About two out of three reviews are a fit."),
+        revealed=False,
+    )
+    assert share.fallback is True
+    assert "two out of three" not in share.text
+    assert "fit 80" in share.text
+
+    illustrated = advise(
+        facts,
+        "How much would I save?",
+        transport=_groq_reply("The illustration is four thousand six hundred forty dollars."),
+        revealed=False,
+    )
+    assert illustrated.fallback is True
+    assert "four thousand" not in illustrated.text
+
+    saved = advise(
+        facts,
+        "How much would I save?",
+        transport=_groq_reply("You would save $128."),
+        revealed=False,
+    )
+    assert saved.fallback is True
+    assert "save" not in saved.text.lower()
+
+    price = advise(
+        facts,
+        "What is the price on the page?",
+        transport=_groq_reply("The dress on the page costs $128."),
+        revealed=False,
+    )
+    assert price.fallback is False
+    assert "128" in price.text
+
+
+def test_a_failed_groq_call_names_the_status_and_a_retired_model_is_replaced(monkeypatch):
+    import httpx
+
+    from fit_finder.tour.agent import DEFAULT_GROQ_MODEL, advise
+
+    monkeypatch.setenv("GROQ_API_KEY", "sk-test-key")
+    monkeypatch.delenv("LLM_BACKEND", raising=False)
+    facts = {"week": 1, "reviews": 120, "charts": [{"title": "Reviews by the word the shopper used", "categories": ["fit", "small", "large"], "counts": [80, 25, 15]}]}
+
+    def missing(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(404, json={"error": {"message": "model_not_found"}})
+
+    failed = advise(facts, "What does the fit chart show?", transport=httpx.MockTransport(missing))
+    assert failed.fallback is True
+    assert "HTTPStatusError 404" in failed.note
+    assert "sk-test-key" not in failed.note
+    assert "did not return" in failed.note
+
+    monkeypatch.setenv("GROQ_MODEL", "llama-3.1-8b-instant")
+    seen = {}
+
+    def capture(request: httpx.Request) -> httpx.Response:
+        import json
+
+        seen["model"] = json.loads(request.read().decode())["model"]
+        return httpx.Response(200, json={"choices": [{"message": {"content": "The fit bar is 80 reviews."}}]})
+
+    live = advise(facts, "What does the fit chart show?", transport=httpx.MockTransport(capture))
+    assert seen["model"] == DEFAULT_GROQ_MODEL == "qwen/qwen3.8-27b"
+    assert live.fallback is False
+    assert "80" in live.text

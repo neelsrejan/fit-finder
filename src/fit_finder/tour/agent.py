@@ -17,7 +17,9 @@ from typing import Any
 
 # Groq's chat route. This is not the OpenAI service.
 GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions"
-DEFAULT_GROQ_MODEL = "llama-3.1-8b-instant"
+# llama-3.1-8b-instant was shut down for Groq free and developer tiers on 2026-08-16.
+DEFAULT_GROQ_MODEL = "qwen/qwen3.8-27b"
+_RETIRED_MODELS = frozenset({"llama-3.1-8b-instant", "llama-3.3-70b-versatile"})
 NO_KEY_NOTE = "The hosted model is not connected. This answer is read from the chart on the page."
 REJECTED_NOTE = "The hosted reply used a figure that is not in this week's chart, so that figure was left out."
 UNAVAILABLE_NOTE = "The hosted model did not return an answer. This answer is read from the chart on the page."
@@ -29,10 +31,27 @@ _NUMBER = re.compile(r"(?<![A-Za-z])(\d+(?:\.\d+)?)")
 _SIZE = re.compile(r"\bsize\s+(\d+(?:\.\d+)?)", re.I)
 _SENTENCE = re.compile(r"[^.!?]+[.!?]+|[^.!?]+$")
 _HIDDEN_ASK = ("size call", "what size should", "which size should", "change her size", "recommend a size")
+_SMALL_COUNTS = r"one|two|three|four|five|six|seven|eight|nine|ten"
+_FRACTION_WORDS = (
+    r"half|halves|third|thirds|quarter|quarters|fifth|fifths|"
+    r"sixth|sixths|seventh|sevenths|eighth|eighths|ninth|ninths|tenth|tenths"
+)
 _INVENTED_CHANCE = re.compile(
-    r"%|\bpercent\b|\bchance\b|\bprobability\b|\bodds\b|\btwo[- ]thirds\b",
+    rf"%|\bpercent\b|\bper\s+cent\b|\bpct\b|\bchance\b|\bprobability\b|\bodds\b|\blikelihood\b"
+    rf"|\btwo[- ]thirds\b|\bthree[- ]quarters\b"
+    rf"|\b(?:{_SMALL_COUNTS})\s+out\s+of\b"
+    rf"|\b(?:a|{_SMALL_COUNTS})\s+(?:{_FRACTION_WORDS})\b"
+    rf"|\b(?:half|thirds|quarters)\b",
     re.I,
 )
+_WORDED_AMOUNT = re.compile(
+    r"\b(?:eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen"
+    r"|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety"
+    r"|hundred|thousand|million|billion)\b",
+    re.I,
+)
+_MONEY_CLAIM = re.compile(r"\b(?:save|saved|saving|savings|illustration|illustrate)\b", re.I)
+_WORDED_MONEY = re.compile(r"\b(?:dollar|dollars)\b|\$", re.I)
 _FIT_ORDER = ("fit", "small", "large")
 _CHART_TITLE = "Reviews by the word the shopper used"
 
@@ -42,6 +61,14 @@ class AgentReply:
     text: str
     fallback: bool
     note: str
+
+
+class HostedCallError(Exception):
+    """A Groq call failed. ``reason`` is safe to show. It has no key and no body."""
+
+    def __init__(self, reason: str) -> None:
+        self.reason = reason
+        super().__init__(reason)
 
 
 def hosted_model_on() -> bool:
@@ -103,13 +130,15 @@ def advise(
     if not hosted_model_on():
         return AgentReply(grounded, True, NO_KEY_NOTE)
     key = os.environ.get("GROQ_API_KEY", "").strip()
-    model = os.environ.get("GROQ_MODEL", "").strip() or DEFAULT_GROQ_MODEL
+    model = _model_name()
     try:
         draft = _complete(key, model, _prompt(facts, asked, revealed=revealed), transport=transport, timeout=timeout)
-    except Exception:
-        return AgentReply(grounded, True, UNAVAILABLE_NOTE)
+    except HostedCallError as exc:
+        return AgentReply(grounded, True, _unavailable(exc.reason))
+    except Exception as exc:
+        return AgentReply(grounded, True, _unavailable(type(exc).__name__))
     if not str(draft or "").strip():
-        return AgentReply(grounded, True, UNAVAILABLE_NOTE)
+        return AgentReply(grounded, True, _unavailable("empty content"))
     if key in draft or "GROQ_API_KEY" in draft:
         return AgentReply(grounded, True, REJECTED_NOTE)
     repaired = _repair(draft, facts)
@@ -224,10 +253,21 @@ def _repair(text: str, facts: dict[str, Any]) -> str | None:
 
 
 def _invented_chance(sentence: str, facts: dict[str, Any]) -> bool:
-    """Week 1 bars are counts. A percent or a chance is not one of those counts."""
+    """Week 1 bars are counts. A worded share or an invented dollar claim is not a count.
+
+    Weeks 2 to 4 keep their own numbers, including a real confidence percent.
+    """
     if int(facts.get("week") or 1) != 1:
         return False
-    return bool(_INVENTED_CHANCE.search(sentence))
+    if _INVENTED_CHANCE.search(sentence):
+        return True
+    if facts.get("illustration_dollars") is None and _MONEY_CLAIM.search(sentence):
+        return True
+    return bool(
+        facts.get("illustration_dollars") is None
+        and _WORDED_AMOUNT.search(sentence)
+        and _WORDED_MONEY.search(sentence)
+    )
 
 
 def _leaks_size_call(sentence: str) -> bool:
@@ -307,6 +347,18 @@ def _strip_thousands(text: str) -> str:
     return cleaned
 
 
+def _model_name() -> str:
+    chosen = os.environ.get("GROQ_MODEL", "").strip() or DEFAULT_GROQ_MODEL
+    if chosen in _RETIRED_MODELS:
+        return DEFAULT_GROQ_MODEL
+    return chosen
+
+
+def _unavailable(reason: str) -> str:
+    safe = re.sub(r"[^A-Za-z0-9 _.-]", "", reason)[:80].strip() or "error"
+    return f"The hosted model did not return an answer ({safe}). This answer is read from the chart on the page."
+
+
 def _complete(
     key: str,
     model: str,
@@ -321,22 +373,43 @@ def _complete(
     own = transport is None
     client = httpx.Client(transport=transport, timeout=timeout) if transport is not None else httpx.Client(timeout=timeout)
     try:
-        response = client.post(
-            GROQ_CHAT_URL,
-            headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
-            json={
+        last_reason = "empty content"
+        for budget in (400, 1024):
+            payload: dict[str, Any] = {
                 "model": model,
                 "messages": [
                     {"role": "system", "content": system},
                     {"role": "user", "content": user},
                 ],
                 "temperature": 0.2,
-                "max_tokens": 400,
-            },
-        )
-        response.raise_for_status()
-        body = response.json()
-        return str(body["choices"][0]["message"].get("content") or "")
+                "max_completion_tokens": budget,
+            }
+            # Qwen and gpt-oss can spend the whole budget on reasoning and return no content.
+            if "qwen" in model.lower() or "gpt-oss" in model.lower():
+                payload["reasoning_effort"] = "none"
+            try:
+                response = client.post(
+                    GROQ_CHAT_URL,
+                    headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+                    json=payload,
+                )
+                response.raise_for_status()
+            except httpx.HTTPStatusError as exc:
+                raise HostedCallError(f"HTTPStatusError {exc.response.status_code}") from None
+            except httpx.TimeoutException:
+                raise HostedCallError("TimeoutException") from None
+            body = response.json()
+            choice = body["choices"][0]
+            message = choice["message"]
+            content = str(message.get("content") or "").strip()
+            if content:
+                return content
+            finish = str(choice.get("finish_reason") or "")
+            reasoning = message.get("reasoning") or message.get("reasoning_content")
+            last_reason = "empty content"
+            if finish != "length" and not reasoning:
+                break
+        raise HostedCallError(last_reason)
     finally:
         if own:
             client.close()

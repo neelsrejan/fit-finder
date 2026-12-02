@@ -6,7 +6,7 @@ The guided page is `app/streamlit_app.py`. Week 1 shows the shopper card and the
 
 `main` (`app/streamlit_app.py`) calls `apply_streamlit_secrets` before the page renders. That copies `GROQ_API_KEY`, `GROQ_MODEL`, and `LLM_BACKEND` from Streamlit secrets into the environment when the environment does not already have them. The function does not print the values.
 
-`hosted_model_on` (`src/fit_finder/tour/agent.py`) is the switch. It is on when `GROQ_API_KEY` is non-empty and `LLM_BACKEND` is not `deterministic`, `off`, or `none`. An empty backend with a key uses Groq. CI leaves the key unset, so the page reads the chart instead of calling the network.
+`hosted_model_on` (`src/fit_finder/tour/agent.py`) is the switch. It is on when `GROQ_API_KEY` is non-empty and `LLM_BACKEND` is not `deterministic`, `off`, or `none`. An empty backend with a key uses Groq. The default model is `qwen/qwen3.8-27b`. `llama-3.1-8b-instant` was shut down on Groq's free tier on 2026-08-16, so a saved key pointed at that id now gets a 404. A retired id is replaced with the default. A failed call names the exception class or HTTP status in the note. CI leaves the key unset, so the page reads the chart instead of calling the network.
 
 The live sentence "The hosted model is not connected, so this is the saved wording." was that no-key path. The key was not in the app secrets until it was saved. `advise` never called Groq, and the reply ignored the question and the fit bars.
 
@@ -20,7 +20,7 @@ Week 1 does not include the size call, the test miss, or the illustration dollar
 
 `advise` sends that context and the visitor's question to Groq. The prompt tells the model the bars are counts, not a chance of a good fit.
 
-`numbers_match` rejects any figure that is not in the context. On week 1, `_invented_chance` also drops a sentence that states a percent, a chance, or a probability. A draft that is only an invented "66% chance" is replaced by the chart counts. The note says the figure was left out. It does not say the model is disconnected when the key is present.
+`numbers_match` rejects any digit that is not in the context. On week 1, `_invented_chance` also drops a worded share (`two out of three`, a half, a percent) and a dollar claim that is not the illustration figure (`save $128`, `four thousand dollars`). `The dress on the page costs $128.` stays, because 128 is the price on the card and the sentence is not a savings claim. Weeks 2 to 4 are unchanged. A draft that is only an invented "66% chance" is replaced by the chart counts. The note says the figure was left out. It does not say the model is disconnected when the key is present.
 
 With no key, the reply quotes the same chart counts and the note says the hosted model is not connected. A question that asks for the size call before Show me is told that call stays behind Show me, and the reply still quotes the chart.
 
