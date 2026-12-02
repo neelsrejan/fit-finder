@@ -71,15 +71,13 @@ def test_visitor_copy_has_no_raw_fields_and_the_banner_matches_the_connection():
     assert "demo-store" not in blob
     assert "Size considered" in blob
     banner = review_banner(rows=275334, notes_connected=False, synthetic=False)
-    assert "275,334 public reviews" in banner
-    assert "live server" in banner
-    assert "API" not in banner
-    assert "Live Neon" not in banner
-    assert "Saving" not in banner
-    assert "not connected" not in banner
+    assert banner == ""
+    assert "275,334 public reviews" not in banner
+    assert "live server" not in banner
+    assert "saved copy" not in banner
     saved = review_banner(rows=275334, notes_connected=False, synthetic=False, saved=True)
-    assert "saved copy" in saved
-    assert "API" not in saved
+    assert saved == ""
+    assert "saved copy" not in saved
     practice = review_banner(rows=12, notes_connected=False, synthetic=True)
     assert "practice set" in practice.lower()
     assert "Saving" not in practice

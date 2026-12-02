@@ -1,6 +1,6 @@
 # Week 1 agent logic trace
 
-The guided page is `app/streamlit_app.py`. Week 1 shows the shopper card and the review chart on first load. Show me reveals the finding and the note. The agent box sits under the chart.
+The guided page is `app/streamlit_app.py`. Week 1 shows the shopper card and the review chart on first load. The blue notice appears only for the practice set. Saved public reviews and the live server do not get that notice. Show me reveals the finding and the note. The agent box sits under the chart.
 
 ## Secrets and the model switch
 

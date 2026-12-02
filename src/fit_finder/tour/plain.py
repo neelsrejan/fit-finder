@@ -17,14 +17,11 @@ _REQUEST_LABELS = {
 
 
 def review_banner(*, rows: int, notes_connected: bool, synthetic: bool, saved: bool = False) -> str:
-    """Week 1 only. Saving is reported under the Save button, after it is pressed."""
-    del notes_connected
+    """Week 1 practice-set notice. Live and saved public reviews stay quiet."""
+    del notes_connected, rows, saved
     if synthetic:
         return "These rows are a practice set. They are not the public reviews."
-    count = f"{int(rows):,} public reviews"
-    if saved:
-        return f"These are the saved copy of {count}."
-    return f"These are {count} from the live server."
+    return ""
 
 
 def request_rows(request: dict) -> list[dict[str, str]]:

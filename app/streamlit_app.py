@@ -294,8 +294,6 @@ def _reviews(walk: dict) -> None:
         c4.metric("Copy", "Practice set")
     elif walk.get("backend") == "api":
         c4.metric("Copy", "Live server")
-    else:
-        c4.metric("Copy", "Saved copy")
     st.plotly_chart(fit_mix_figure(profile), width="stretch", config={"displayModeBar": False})
     sources = profile.get("by_source") or {}
     names = {"renttherunway": "Rent the Runway", "modcloth": "ModCloth"}
@@ -551,15 +549,14 @@ def _note_store():
 
 def _render_week(number: int, walk: dict, guide: GuideState) -> None:
     if number == 1:
-        notes_connected = bool(os.environ.get("FIT_FINDER_DATABASE_URL", "").strip())
-        _banner(
-            review_banner(
-                rows=int(walk["profile"]["rows"]),
-                notes_connected=notes_connected,
-                synthetic=walk.get("backend") == "synthetic",
-                saved=walk.get("backend") != "api",
+        if walk.get("backend") == "synthetic":
+            _banner(
+                review_banner(
+                    rows=int(walk["profile"]["rows"]),
+                    notes_connected=False,
+                    synthetic=True,
+                )
             )
-        )
         st.subheader("The question")
         _scenario(guide)
         st.subheader("The reviews")
