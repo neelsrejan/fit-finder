@@ -966,3 +966,77 @@ def test_share_percents_are_not_free_counts_and_decimals_stay_in_one_sentence(mo
     assert crowded.note == BUSY_NOTE
     assert "198,815" in crowded.text
     assert "HTTPStatusError" not in crowded.note
+
+
+def test_a_reviews_versus_shoppers_claim_is_judged_and_two_thirds_stays_rejected(monkeypatch):
+    import json
+
+    import httpx
+
+    from fit_finder.tour.agent import advise, week_facts
+
+    monkeypatch.setenv("GROQ_API_KEY", "sk-test-key")
+    monkeypatch.delenv("LLM_BACKEND", raising=False)
+    walk = {
+        "profile": {
+            "rows": 275334,
+            "users": 153529,
+            "items": 7228,
+            "fit": {"fit": 198815, "small": 38753, "large": 37766},
+            "by_source": {"renttherunway": 192544, "modcloth": 82790},
+        },
+        "case": {"title": "Rivet dress", "category": "dress", "size_index": 8, "height_in": 65, "price": 128},
+        "prediction": {"ordered_size": 8, "recommended_size": 6},
+        "experiment": {"illustrative_dollars": 4640},
+    }
+    facts = week_facts(1, walk, revealed=False)
+    assert facts["reviews"] == 275334
+    assert facts["shoppers"] == 153529
+    assert facts["items"] == 7228
+    assert facts["derived"]["reviews_per_shopper"] == 1.79
+    assert facts["derived"]["reviews_minus_shoppers"] == 121805
+    assert facts["sources"]["Rent the Runway"] == 192544
+    assert facts["sources"]["ModCloth"] == 82790
+    assert "suggested_size" not in facts
+    assert "4640" not in json.dumps(facts)
+    seen = {}
+
+    def judge(request: httpx.Request) -> httpx.Response:
+        seen["user"] = json.loads(request.read().decode())["messages"][1]["content"]
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {
+                            "content": (
+                                "Yes. There are 275,334 reviews and 153,529 shoppers, "
+                                "so there are more reviews than customers. "
+                                "That is 1.79 reviews per shopper."
+                            )
+                        }
+                    }
+                ]
+            },
+        )
+
+    reply = advise(facts, "there are more reviews than customers", transport=httpx.MockTransport(judge), revealed=False)
+    assert reply.fallback is False
+    assert "more reviews than customers" in reply.text
+    assert "275,334" in reply.text
+    assert "153,529" in reply.text
+    assert "1.79" in reply.text
+    assert "153529" in seen["user"]
+    assert "1.79" in seen["user"]
+    assert "Rent the Runway" in seen["user"]
+    assert "192544" in seen["user"]
+
+    share = advise(
+        facts,
+        "What does the fit chart show?",
+        transport=_groq_reply("About two out of three reviews are a fit."),
+        revealed=False,
+    )
+    assert share.fallback is True
+    assert "two out of three" not in share.text
+    assert "198,815" in share.text

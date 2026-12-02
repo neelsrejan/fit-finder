@@ -60,6 +60,7 @@ _MONEY_CLAIM = re.compile(r"\b(?:save|saved|saving|savings|illustration|illustra
 _WORDED_MONEY = re.compile(r"\b(?:dollar|dollars)\b|\$", re.I)
 _FIT_ORDER = ("fit", "small", "large")
 _CHART_TITLE = "Reviews by the word the shopper used"
+_SOURCE_NAMES = {"renttherunway": "Rent the Runway", "modcloth": "ModCloth"}
 
 
 @dataclass(frozen=True)
@@ -185,6 +186,12 @@ def _rounded_ratio(numer: int, denom: int) -> float:
     return ((numer * 10 + denom // 2) // denom) / 10
 
 
+def _hundredths(numer: int, denom: int) -> float:
+    if denom <= 0:
+        return 0.0
+    return ((numer * 100 + denom // 2) // denom) / 100
+
+
 def _week_one_context(profile: dict[str, Any], case: dict[str, Any]) -> dict[str, Any]:
     fit = profile.get("fit") or {}
     counts = [int(fit.get(name) or 0) for name in _FIT_ORDER]
@@ -201,11 +208,8 @@ def _week_one_context(profile: dict[str, Any], case: dict[str, Any]) -> dict[str
             {
                 "title": _CHART_TITLE,
                 "description": (
-                    "One bar for each word a shopper used: fit, small, and large. "
-                    "The height is the number of reviews. "
-                    "percent is that bar rounded to the nearest percent of the review total. "
-                    "ratios compare one bar with another. "
-                    "These shares are not a prediction for the shopper on the page."
+                    "Bar height is how many reviews used that word. "
+                    "percent is the rounded share of reviews. Not a size prediction."
                 ),
                 "x_axis": "Word the shopper used",
                 "y_axis": "Number of reviews",
@@ -220,9 +224,18 @@ def _week_one_context(profile: dict[str, Any], case: dict[str, Any]) -> dict[str
             }
         ],
     }
+    shoppers = profile.get("users")
+    reviews = profile.get("rows")
+    if isinstance(reviews, int) and isinstance(shoppers, int) and shoppers > 0:
+        context["derived"] = {
+            "reviews_per_shopper": _hundredths(int(reviews), int(shoppers)),
+            "reviews_minus_shoppers": int(reviews) - int(shoppers),
+        }
     sources = profile.get("by_source") or {}
     if sources:
-        context["sources"] = {str(name): int(count) for name, count in sources.items()}
+        context["sources"] = {
+            _SOURCE_NAMES.get(str(name), str(name)): int(count) for name, count in sources.items()
+        }
     if case:
         context["shopper"] = {
             "title": case.get("title"),
@@ -237,10 +250,30 @@ def _week_one_context(profile: dict[str, Any], case: dict[str, Any]) -> dict[str
 def _grounded(facts: dict[str, Any], question: str, *, revealed: bool) -> str:
     """A reply that quotes the chart and does not invent a probability."""
     hidden = (not revealed) and any(phrase in question.lower() for phrase in _HIDDEN_ASK)
-    body = _chart_sentence(facts) or _later_week_line(facts)
+    body = _claim_sentence(facts, question) or _chart_sentence(facts) or _later_week_line(facts)
     if hidden:
         return f"{BEHIND_SHOW_ME} {body}".strip()
     return body
+
+
+def _claim_sentence(facts: dict[str, Any], question: str) -> str:
+    """Judge a reviews-versus-shoppers claim from the page metrics."""
+    lowered = question.lower()
+    if "review" not in lowered or not any(word in lowered for word in ("shopper", "customer")):
+        return ""
+    reviews = facts.get("reviews")
+    shoppers = facts.get("shoppers")
+    derived = facts.get("derived") or {}
+    if not isinstance(reviews, int) or not isinstance(shoppers, int):
+        return ""
+    relation = "more" if reviews > shoppers else "not more"
+    opening = "Yes." if reviews > shoppers else "No."
+    ratio = derived.get("reviews_per_shopper")
+    ratio_bit = f" That is {ratio} reviews per shopper." if ratio is not None else ""
+    return (
+        f"{opening} There are {reviews:,} reviews and {shoppers:,} shoppers, "
+        f"so there are {relation} reviews than customers.{ratio_bit}"
+    )
 
 
 def _chart_sentence(facts: dict[str, Any]) -> str:
@@ -481,14 +514,13 @@ def _allowed_sizes(facts: dict[str, Any]) -> set[float]:
 
 def _prompt(facts: dict[str, Any], question: str, *, revealed: bool) -> tuple[str, str]:
     system = (
-        "Answer the visitor's question directly in two or three sentences. "
-        "Interpret the review chart with the counts and the rounded shares in the context. "
-        "Say what the mix suggests, and include those numbers. "
-        "Then say what the chart cannot show. It is not a prediction for this shopper, "
-        "and it does not show money kept from a purchase. "
+        "Answer the visitor directly in two or three sentences. "
+        "If they make a claim, say whether it is true and cite the metrics. "
+        "Use the review, shopper, and item counts, the source split, and the chart shares. "
+        "Then say what the chart cannot show: it is not a prediction for this shopper. "
         "Use only numbers that appear in the context. "
         "Do not invent a share or a dollar amount. Do not recommend a different size. "
-        "Do not mention a vendor, a key, or a file path."
+        "Do not mention an API key or a file path."
     )
     if not revealed:
         system += " The size call is not available yet. Do not guess it."
