@@ -21,29 +21,35 @@ GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions"
 DEFAULT_GROQ_MODEL = "qwen/qwen3.8-27b"
 _RETIRED_MODELS = frozenset({"llama-3.1-8b-instant", "llama-3.3-70b-versatile"})
 NO_KEY_NOTE = "The hosted model is not connected. This answer is read from the chart on the page."
-REJECTED_NOTE = "The hosted reply used a figure that is not in this week's chart, so that figure was left out."
+REJECTED_NOTE = "A sentence was left out because it used a number that is not on this chart."
+CUT_NOTE = "A sentence was left out because it was cut off."
 UNAVAILABLE_NOTE = "The hosted model did not return an answer. This answer is read from the chart on the page."
+BUSY_NOTE = "The hosted model is busy right now. This answer is read from the chart on the page."
 LONG_QUESTION_NOTE = "That question is too long to send. Try a shorter one."
 BEHIND_SHOW_ME = "The size call stays behind Show me."
 MAX_QUESTION_CHARS = 500
 _OFF_BACKENDS = frozenset({"deterministic", "off", "none"})
 _NUMBER = re.compile(r"(?<![A-Za-z])(\d+(?:\.\d+)?)")
 _SIZE = re.compile(r"\bsize\s+(\d+(?:\.\d+)?)", re.I)
-_SENTENCE = re.compile(r"[^.!?]+[.!?]+|[^.!?]+$")
 _HIDDEN_ASK = ("size call", "what size should", "which size should", "change her size", "recommend a size")
 _SMALL_COUNTS = r"one|two|three|four|five|six|seven|eight|nine|ten"
 _FRACTION_WORDS = (
     r"half|halves|third|thirds|quarter|quarters|fifth|fifths|"
     r"sixth|sixths|seventh|sevenths|eighth|eighths|ninth|ninths|tenth|tenths"
 )
-_INVENTED_CHANCE = re.compile(
-    rf"%|\bpercent\b|\bper\s+cent\b|\bpct\b|\bchance\b|\bprobability\b|\bodds\b|\blikelihood\b"
-    rf"|\btwo[- ]thirds\b|\bthree[- ]quarters\b"
+_WORDED_SHARE = re.compile(
+    rf"\btwo[- ]thirds\b|\bthree[- ]quarters\b"
     rf"|\b(?:{_SMALL_COUNTS})\s+out\s+of\b"
     rf"|\b(?:a|{_SMALL_COUNTS})\s+(?:{_FRACTION_WORDS})\b"
     rf"|\b(?:half|thirds|quarters)\b",
     re.I,
 )
+_PERCENT_WORD = re.compile(r"%|\bpercent\b|\bper\s+cent\b|\bpct\b", re.I)
+_PERCENT_VALUE = re.compile(
+    r"(\d+(?:\.\d+)?)\s*(?:%|\bpercent\b|\bper\s+cent\b|\bpct\b)",
+    re.I,
+)
+_OUTCOME = re.compile(r"\b(?:chance|probability|odds|likelihood)\b", re.I)
 _WORDED_AMOUNT = re.compile(
     r"\b(?:eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen"
     r"|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety"
@@ -134,6 +140,8 @@ def advise(
     try:
         draft = _complete(key, model, _prompt(facts, asked, revealed=revealed), transport=transport, timeout=timeout)
     except HostedCallError as exc:
+        if exc.reason == "busy":
+            return AgentReply(grounded, True, BUSY_NOTE)
         return AgentReply(grounded, True, _unavailable(exc.reason))
     except Exception as exc:
         return AgentReply(grounded, True, _unavailable(type(exc).__name__))
@@ -141,11 +149,11 @@ def advise(
         return AgentReply(grounded, True, _unavailable("empty content"))
     if key in draft or "GROQ_API_KEY" in draft:
         return AgentReply(grounded, True, REJECTED_NOTE)
-    repaired = _repair(draft, facts)
+    repaired, reason = _repair(draft, facts)
     if repaired is None:
-        return AgentReply(grounded, True, REJECTED_NOTE)
+        return AgentReply(grounded, True, _drop_note(reason))
     if repaired != draft.strip():
-        return AgentReply(repaired, True, REJECTED_NOTE)
+        return AgentReply(repaired, True, _drop_note(reason))
     return AgentReply(repaired, False, "")
 
 
@@ -165,9 +173,27 @@ def numbers_match(text: str, facts: dict[str, Any]) -> bool:
     return True
 
 
+def _rounded_percent(count: int, total: int) -> int:
+    if total <= 0:
+        return 0
+    return int((100 * count + total // 2) // total)
+
+
+def _rounded_ratio(numer: int, denom: int) -> float:
+    if denom <= 0:
+        return 0.0
+    return ((numer * 10 + denom // 2) // denom) / 10
+
+
 def _week_one_context(profile: dict[str, Any], case: dict[str, Any]) -> dict[str, Any]:
     fit = profile.get("fit") or {}
     counts = [int(fit.get(name) or 0) for name in _FIT_ORDER]
+    total = int(profile.get("rows") or sum(counts) or 0)
+    shares = [
+        {"word": name, "count": count, "percent": _rounded_percent(count, total)}
+        for name, count in zip(_FIT_ORDER, counts)
+    ]
+    by_name = {row["word"]: row["count"] for row in shares}
     context: dict[str, Any] = {
         "shoppers": profile.get("users"),
         "items": profile.get("items"),
@@ -176,12 +202,21 @@ def _week_one_context(profile: dict[str, Any], case: dict[str, Any]) -> dict[str
                 "title": _CHART_TITLE,
                 "description": (
                     "One bar for each word a shopper used: fit, small, and large. "
-                    "The height is the number of reviews, not a chance of a good fit."
+                    "The height is the number of reviews. "
+                    "percent is that bar rounded to the nearest percent of the review total. "
+                    "ratios compare one bar with another. "
+                    "These shares are not a prediction for the shopper on the page."
                 ),
                 "x_axis": "Word the shopper used",
                 "y_axis": "Number of reviews",
                 "categories": list(_FIT_ORDER),
                 "counts": counts,
+                "shares": shares,
+                "ratios": {
+                    "fit_per_small": _rounded_ratio(by_name["fit"], by_name["small"]),
+                    "fit_per_large": _rounded_ratio(by_name["fit"], by_name["large"]),
+                    "small_per_large": _rounded_ratio(by_name["small"], by_name["large"]),
+                },
             }
         ],
     }
@@ -215,12 +250,20 @@ def _chart_sentence(facts: dict[str, Any]) -> str:
     chart = charts[0]
     names = list(chart.get("categories") or [])
     counts = list(chart.get("counts") or [])
-    pairs = ", ".join(f"{name} {int(count):,}" for name, count in zip(names, counts))
+    shares = {str(row.get("word")): row.get("percent") for row in chart.get("shares") or []}
+    bits = []
+    for name, count in zip(names, counts):
+        percent = shares.get(name)
+        if isinstance(percent, (int, float)) and not isinstance(percent, bool):
+            bits.append(f"{name} {int(count):,} ({int(percent)}%)")
+        else:
+            bits.append(f"{name} {int(count):,}")
     title = str(chart.get("title") or "chart")
-    sentence = f"The chart {title} shows {pairs}."
+    sentence = f"The chart {title} shows {', '.join(bits)}."
     reviews = facts.get("reviews")
     if isinstance(reviews, (int, float)) and not isinstance(reviews, bool):
         sentence += f" The review total is {int(reviews):,}."
+    sentence += " The chart does not predict this shopper, and it does not show a dollar amount."
     return sentence
 
 
@@ -234,40 +277,152 @@ def _later_week_line(facts: dict[str, Any]) -> str:
     return "This week shows the public reviews."
 
 
-def _repair(text: str, facts: dict[str, Any]) -> str | None:
+def _sentences(text: str) -> list[str]:
+    """Split on sentence ends that are outside quotation marks.
+
+    A decimal point between digits stays inside the sentence.
+    """
+    parts: list[str] = []
+    buf: list[str] = []
+    quoted = False
+    raw = str(text or "")
+    for index, char in enumerate(raw):
+        if char in {'"', "“", "”"}:
+            quoted = not quoted
+            buf.append(char)
+            continue
+        buf.append(char)
+        if not quoted and char in ".!?":
+            if (
+                char == "."
+                and index > 0
+                and index + 1 < len(raw)
+                and raw[index - 1].isdigit()
+                and raw[index + 1].isdigit()
+            ):
+                continue
+            piece = "".join(buf).strip()
+            if piece:
+                parts.append(piece)
+            buf = []
+    tail = "".join(buf).strip()
+    if tail:
+        parts.append(tail)
+    return parts
+
+
+def _dangling_quote(sentence: str) -> bool:
+    return (sentence.count('"') + sentence.count("“") + sentence.count("”")) % 2 == 1
+
+
+def _drop_note(reason: str) -> str:
+    if reason == "cut":
+        return CUT_NOTE
+    if reason == "both":
+        return f"{REJECTED_NOTE} {CUT_NOTE}"
+    return REJECTED_NOTE
+
+
+def _repair(text: str, facts: dict[str, Any]) -> tuple[str | None, str]:
     kept: list[str] = []
-    for sentence in _SENTENCE.findall(str(text or "")):
+    dropped_number = False
+    dropped_cut = False
+    for sentence in _sentences(text):
         piece = " ".join(sentence.split())
         if not piece:
             continue
-        if not numbers_match(piece, facts):
+        if all(char in {".", "!", "?", '"', "“", "”", "'"} for char in piece):
             continue
-        if _invented_chance(piece, facts):
+        if _dangling_quote(piece):
+            dropped_cut = True
+            continue
+        if not numbers_match(piece, facts) or _invented_chance(piece, facts):
+            dropped_number = True
             continue
         if facts.get("suggested_size") is None and _leaks_size_call(piece):
+            dropped_number = True
             continue
         kept.append(piece)
+    if dropped_number and dropped_cut:
+        reason = "both"
+    elif dropped_cut:
+        reason = "cut"
+    else:
+        reason = "number"
     if not kept:
-        return None
-    return " ".join(kept)
+        return None, reason
+    return " ".join(kept), reason
+
+
+def _share_percents(facts: dict[str, Any]) -> set[float]:
+    found: set[float] = set()
+    for chart in facts.get("charts") or []:
+        for share in chart.get("shares") or []:
+            value = share.get("percent")
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                found.add(float(value))
+    return found
+
+
+def _bad_percent(sentence: str, facts: dict[str, Any]) -> bool:
+    """A percent is allowed only when it is one of the rounded bar shares."""
+    if not _PERCENT_WORD.search(sentence):
+        return False
+    values = [float(raw) for raw in _PERCENT_VALUE.findall(_strip_thousands(sentence))]
+    if not values:
+        return True
+    allowed = _share_percents(facts)
+    return any(not any(abs(value - known) <= 0.05 for known in allowed) for value in values)
+
+
+def _bare_share_percent(sentence: str, facts: dict[str, Any]) -> bool:
+    """A share percent used as a count is not a review total."""
+    allowed = _share_percents(facts)
+    if not allowed:
+        return False
+    cleaned = _strip_thousands(sentence)
+    bare = _PERCENT_VALUE.sub(" ", cleaned)
+    for raw in _NUMBER.findall(bare):
+        value = float(raw)
+        if any(abs(value - known) <= 0.05 for known in allowed):
+            return True
+    return False
+
+
+def _invented_money(sentence: str, facts: dict[str, Any]) -> bool:
+    """A savings or illustration amount is not on the week-1 chart.
+
+    Naming savings with no figure is allowed, so the reply can say the chart
+    does not show one.
+    """
+    if facts.get("illustration_dollars") is not None:
+        return False
+    has_amount = bool(
+        _WORDED_AMOUNT.search(sentence)
+        or _WORDED_MONEY.search(sentence)
+        or _NUMBER.search(_strip_thousands(sentence))
+    )
+    if _MONEY_CLAIM.search(sentence) and has_amount:
+        return True
+    return bool(_WORDED_AMOUNT.search(sentence) and _WORDED_MONEY.search(sentence))
 
 
 def _invented_chance(sentence: str, facts: dict[str, Any]) -> bool:
-    """Week 1 bars are counts. A worded share or an invented dollar claim is not a count.
+    """Week 1 may quote the rounded bar shares. It may not invent another share.
 
     Weeks 2 to 4 keep their own numbers, including a real confidence percent.
     """
     if int(facts.get("week") or 1) != 1:
         return False
-    if _INVENTED_CHANCE.search(sentence):
+    if _WORDED_SHARE.search(sentence):
         return True
-    if facts.get("illustration_dollars") is None and _MONEY_CLAIM.search(sentence):
+    if _bad_percent(sentence, facts):
         return True
-    return bool(
-        facts.get("illustration_dollars") is None
-        and _WORDED_AMOUNT.search(sentence)
-        and _WORDED_MONEY.search(sentence)
-    )
+    if _bare_share_percent(sentence, facts):
+        return True
+    if _OUTCOME.search(sentence) and _PERCENT_WORD.search(sentence):
+        return True
+    return _invented_money(sentence, facts)
 
 
 def _leaks_size_call(sentence: str) -> bool:
@@ -295,7 +450,7 @@ def _allowed_numbers(facts: dict[str, Any]) -> set[float]:
             number = float(value)
             found.add(number)
             found.add(round(number, 2))
-            if 0 < abs(number) <= 1:
+            if key == "confidence" and 0 < abs(number) <= 1:
                 found.add(round(number * 100))
             if number >= 1000:
                 found.add(float(f"{number:.0f}"))
@@ -326,10 +481,13 @@ def _allowed_sizes(facts: dict[str, Any]) -> set[float]:
 
 def _prompt(facts: dict[str, Any], question: str, *, revealed: bool) -> tuple[str, str]:
     system = (
-        "Answer the visitor's question in two or three plain sentences. "
+        "Answer the visitor's question directly in two or three sentences. "
+        "Interpret the review chart with the counts and the rounded shares in the context. "
+        "Say what the mix suggests, and include those numbers. "
+        "Then say what the chart cannot show. It is not a prediction for this shopper, "
+        "and it does not show money kept from a purchase. "
         "Use only numbers that appear in the context. "
-        "The bars are counts of reviews. Do not invent a probability, a percentage, or a chance of a good fit. "
-        "Do not state a size recommendation. "
+        "Do not invent a share or a dollar amount. Do not recommend a different size. "
         "Do not mention a vendor, a key, or a file path."
     )
     if not revealed:
@@ -395,7 +553,10 @@ def _complete(
                 )
                 response.raise_for_status()
             except httpx.HTTPStatusError as exc:
-                raise HostedCallError(f"HTTPStatusError {exc.response.status_code}") from None
+                status = exc.response.status_code
+                if status in (413, 429):
+                    raise HostedCallError("busy") from None
+                raise HostedCallError(f"HTTPStatusError {status}") from None
             except httpx.TimeoutException:
                 raise HostedCallError("TimeoutException") from None
             body = response.json()
