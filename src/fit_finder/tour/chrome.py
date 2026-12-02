@@ -23,8 +23,21 @@ def accent_css() -> str:
     return f"""
 <style>
 [data-testid="stSidebar"],
-[data-testid="stSidebarCollapsedControl"] {{
+[data-testid="stSidebarCollapsedControl"],
+[data-testid="collapsedControl"],
+[data-testid="stSidebarCollapseButton"],
+[data-testid="stExpandSidebarButton"],
+button[title="Expand sidebar"],
+button[title="Collapse sidebar"] {{
   display: none !important;
+  visibility: hidden !important;
+  width: 0 !important;
+  min-width: 0 !important;
+  height: 0 !important;
+  pointer-events: none !important;
+}}
+[data-testid="stAppViewContainer"] {{
+  margin-left: 0 !important;
 }}
 .block-container {{
   padding-top: 1.2rem !important;

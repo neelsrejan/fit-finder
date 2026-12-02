@@ -236,24 +236,6 @@ def _loading(backend: str) -> str:
     )
 
 
-def _sidebar() -> None:
-    with st.sidebar:
-        st.header("Walkthrough")
-        st.caption("Next and Back keep the order. The list jumps. Free explore is for your own size.")
-        st.toggle("Free explore", key="explore")
-        labels = _labels()
-        picked = st.radio("Step", labels, key="step_radio", label_visibility="collapsed")
-        number = labels.index(picked) + 1
-        if number != int(st.session_state.step):
-            st.session_state.pending_state = {
-                "step": number,
-                "preset_id": st.session_state.preset_id,
-                "size_index": st.session_state.size_index,
-                "explore": False,
-            }
-            st.rerun()
-
-
 def _banner(text: str) -> None:
     st.markdown(f'<div class="banner">{html.escape(text)}</div>', unsafe_allow_html=True)
 
@@ -753,12 +735,6 @@ def _week_page(backend: str) -> None:
     st.progress(state.week / 4)
     st.caption(progress_caption(state.week, week.title))
     st.write(week.intro)
-    if state.week != 1:
-        st.markdown("**On this page**")
-        for name in week.sections:
-            st.markdown(f"- {name}")
-        for term, meaning in week.gloss:
-            st.caption(f"{term}. {meaning}")
     guide = GuideState()
     if state.week == 1:
         _week_one(backend, state, guide)
