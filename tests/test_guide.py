@@ -306,12 +306,16 @@ def test_streamlit_app_walks_four_weeks(monkeypatch):
     assert not app.exception, app.exception
     text = _visible(app)
     assert "Week 1 of 4" in text
-    assert "Show me the reviews" in text
+    assert "Show me the reviews" not in text
+    assert "On this page" not in text
+    assert "Owner" not in text
+    assert not list(app.radio)
     assert "Change size" not in text
-    assert "Ask the agent" not in text
+    assert "Ask the agent" in text
     assert "This week's finding" not in text
     assert "Save this week's note" not in text
-    _click(app, "Show me the reviews").run()
+    assert "practice set" in text.lower()
+    _click(app, "Show me").run()
     assert not app.exception, app.exception
     shown = _visible(app)
     assert "practice set" in shown.lower()
