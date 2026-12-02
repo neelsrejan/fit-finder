@@ -338,25 +338,22 @@ def test_streamlit_app_walks_four_weeks(monkeypatch):
     assert "saved wording" not in shown.lower()
     assert "66%" not in shown
     assert "Reviews by the word the shopper used" in shown
-    for week, label in (
-        (2, "Show me the size call"),
-        (3, "Show me what to trust"),
-        (4, "Show me the recommendation"),
+    for week, heading in (
+        (2, "The size she is considering"),
+        (3, "Similar items"),
+        (4, "Simulated shoppers"),
     ):
         _click(app, "Next").run()
         assert not app.exception, app.exception
-        assert f"Week {week} of 4" in _visible(app)
-        assert label in _visible(app)
-        if week == 2:
-            _click(app, label).run()
-            called = _visible(app)
-            assert "The size call for this shopper is below." in called
-            assert "logistic" not in called.lower()
-            assert "Calibrated" not in called
-            assert "Ask the agent" not in called
-    _click(app, "Show me the recommendation").run()
-    assert not app.exception, app.exception
-    assert "Simulated shoppers" in _visible(app)
+        arrived = _visible(app)
+        assert f"Week {week} of 4" in arrived
+        assert heading in arrived
+        assert "Ask the agent" in arrived
+        assert "This week's finding" not in arrived
+        assert "Change size" not in arrived
+        _click(app, "Show me").run()
+        assert not app.exception, app.exception
+        assert "This week's finding" in _visible(app)
     _click(app, "Resolve").run()
     assert not app.exception, app.exception
     resolved = _visible(app)
