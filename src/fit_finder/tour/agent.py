@@ -24,6 +24,7 @@ NO_KEY_NOTE = "The hosted model is not connected. This answer is read from the c
 REJECTED_NOTE = "A sentence was left out because it used a number that is not on this chart."
 CUT_NOTE = "A sentence was left out because it was cut off."
 UNAVAILABLE_NOTE = "The hosted model did not return an answer. This answer is read from the chart on the page."
+BUSY_NOTE = "The hosted model is busy right now. This answer is read from the chart on the page."
 LONG_QUESTION_NOTE = "That question is too long to send. Try a shorter one."
 BEHIND_SHOW_ME = "The size call stays behind Show me."
 MAX_QUESTION_CHARS = 500
@@ -139,6 +140,8 @@ def advise(
     try:
         draft = _complete(key, model, _prompt(facts, asked, revealed=revealed), transport=transport, timeout=timeout)
     except HostedCallError as exc:
+        if exc.reason == "busy":
+            return AgentReply(grounded, True, BUSY_NOTE)
         return AgentReply(grounded, True, _unavailable(exc.reason))
     except Exception as exc:
         return AgentReply(grounded, True, _unavailable(type(exc).__name__))
@@ -275,17 +278,29 @@ def _later_week_line(facts: dict[str, Any]) -> str:
 
 
 def _sentences(text: str) -> list[str]:
-    """Split on sentence ends that are outside quotation marks."""
+    """Split on sentence ends that are outside quotation marks.
+
+    A decimal point between digits stays inside the sentence.
+    """
     parts: list[str] = []
     buf: list[str] = []
     quoted = False
-    for char in str(text or ""):
+    raw = str(text or "")
+    for index, char in enumerate(raw):
         if char in {'"', "“", "”"}:
             quoted = not quoted
             buf.append(char)
             continue
         buf.append(char)
         if not quoted and char in ".!?":
+            if (
+                char == "."
+                and index > 0
+                and index + 1 < len(raw)
+                and raw[index - 1].isdigit()
+                and raw[index + 1].isdigit()
+            ):
+                continue
             piece = "".join(buf).strip()
             if piece:
                 parts.append(piece)
@@ -315,6 +330,8 @@ def _repair(text: str, facts: dict[str, Any]) -> tuple[str | None, str]:
     for sentence in _sentences(text):
         piece = " ".join(sentence.split())
         if not piece:
+            continue
+        if all(char in {".", "!", "?", '"', "“", "”", "'"} for char in piece):
             continue
         if _dangling_quote(piece):
             dropped_cut = True
@@ -358,6 +375,20 @@ def _bad_percent(sentence: str, facts: dict[str, Any]) -> bool:
     return any(not any(abs(value - known) <= 0.05 for known in allowed) for value in values)
 
 
+def _bare_share_percent(sentence: str, facts: dict[str, Any]) -> bool:
+    """A share percent used as a count is not a review total."""
+    allowed = _share_percents(facts)
+    if not allowed:
+        return False
+    cleaned = _strip_thousands(sentence)
+    bare = _PERCENT_VALUE.sub(" ", cleaned)
+    for raw in _NUMBER.findall(bare):
+        value = float(raw)
+        if any(abs(value - known) <= 0.05 for known in allowed):
+            return True
+    return False
+
+
 def _invented_money(sentence: str, facts: dict[str, Any]) -> bool:
     """A savings or illustration amount is not on the week-1 chart.
 
@@ -386,6 +417,8 @@ def _invented_chance(sentence: str, facts: dict[str, Any]) -> bool:
     if _WORDED_SHARE.search(sentence):
         return True
     if _bad_percent(sentence, facts):
+        return True
+    if _bare_share_percent(sentence, facts):
         return True
     if _OUTCOME.search(sentence) and _PERCENT_WORD.search(sentence):
         return True
@@ -417,7 +450,7 @@ def _allowed_numbers(facts: dict[str, Any]) -> set[float]:
             number = float(value)
             found.add(number)
             found.add(round(number, 2))
-            if 0 < abs(number) <= 1:
+            if key == "confidence" and 0 < abs(number) <= 1:
                 found.add(round(number * 100))
             if number >= 1000:
                 found.add(float(f"{number:.0f}"))
@@ -520,7 +553,10 @@ def _complete(
                 )
                 response.raise_for_status()
             except httpx.HTTPStatusError as exc:
-                raise HostedCallError(f"HTTPStatusError {exc.response.status_code}") from None
+                status = exc.response.status_code
+                if status in (413, 429):
+                    raise HostedCallError("busy") from None
+                raise HostedCallError(f"HTTPStatusError {status}") from None
             except httpx.TimeoutException:
                 raise HostedCallError("TimeoutException") from None
             body = response.json()

@@ -891,3 +891,78 @@ def test_rounded_bar_shares_are_allowed_and_a_cut_sentence_is_dropped(monkeypatc
     assert cut.text.count('"') % 2 == 0
     assert "66%" not in cut.text
     assert "not on this chart" in cut.note or "cut off" in cut.note
+
+
+def test_share_percents_are_not_free_counts_and_decimals_stay_in_one_sentence(monkeypatch):
+    import httpx
+
+    from fit_finder.tour.agent import BUSY_NOTE, _prompt, advise, week_facts
+
+    monkeypatch.setenv("GROQ_API_KEY", "sk-test-key")
+    monkeypatch.delenv("LLM_BACKEND", raising=False)
+    monkeypatch.delenv("GROQ_MODEL", raising=False)
+    walk = {
+        "profile": {
+            "rows": 275334,
+            "users": 153529,
+            "items": 7228,
+            "fit": {"fit": 198815, "small": 38753, "large": 37766},
+            "by_source": {"renttherunway": 192544, "modcloth": 82790},
+        },
+        "case": {"title": "Rivet dress", "category": "dress", "size_index": 8, "height_in": 65, "price": 128},
+        "prediction": {"ordered_size": 8, "recommended_size": 6, "confidence": 0.78},
+        "metrics": {"chosen_model": "logistic", "test": {"logistic": {"log_loss": 0.69}}},
+        "experiment": {"illustrative_dollars": 4640},
+    }
+    facts = week_facts(1, walk, revealed=False)
+    question = "What does the review chart show, and is it a good sign?"
+
+    kept_percent = "Fit is 72.0% of the 275,334 reviews."
+    percent = advise(facts, question, transport=_groq_reply(kept_percent), revealed=False)
+    assert percent.fallback is False
+    assert percent.text == kept_percent
+
+    kept_ratio = "There are 5.1 fit reviews for each small review."
+    ratio = advise(facts, question, transport=_groq_reply(kept_ratio), revealed=False)
+    assert ratio.fallback is False
+    assert ratio.text.startswith("There are 5.1")
+
+    for illegal in (
+        "Fit is 72 reviews.",
+        "There are 100 fit reviews.",
+        "Fit is 72 out of 100 reviews.",
+        "Fit is about 72.5% of the reviews.",
+    ):
+        reply = advise(facts, question, transport=_groq_reply(illegal), revealed=False)
+        assert reply.fallback is True
+        assert "72 reviews" not in reply.text
+        assert "100 fit" not in reply.text
+        assert "72 out of 100" not in reply.text
+        assert reply.text != "Fit is about 72."
+        assert "198,815" in reply.text
+
+    price = advise(
+        facts,
+        "What is the price on the page?",
+        transport=_groq_reply("The dress on the page costs $128."),
+        revealed=False,
+    )
+    assert price.fallback is False
+    assert "128" in price.text
+
+    for week in (1, 2, 3, 4):
+        system, user = _prompt(week_facts(week, walk), question, revealed=week > 1)
+        assert (len(system) + len(user)) / 4 < 1800
+
+    calls = {"n": 0}
+
+    def busy(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        return httpx.Response(413, json={"error": {"message": "Request too large"}})
+
+    crowded = advise(facts, question, transport=httpx.MockTransport(busy), revealed=False)
+    assert calls["n"] == 1
+    assert crowded.fallback is True
+    assert crowded.note == BUSY_NOTE
+    assert "198,815" in crowded.text
+    assert "HTTPStatusError" not in crowded.note
