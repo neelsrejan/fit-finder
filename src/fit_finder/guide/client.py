@@ -144,10 +144,6 @@ def load_walkthrough(
     except Exception as exc:
         detail = str(exc) if isinstance(exc, GuideSourceError) else public_failure(exc)
         snapped = _artifact(case, size, origin, tree, waking=True, api_error=redact(detail))
-        snapped["banner"] = (
-            "The free server did not answer in time, so this page uses the saved copy of the public reviews. "
-            "It is not the synthetic fixture. " + snapped["banner"]
-        )
         return snapped
 
 

@@ -51,7 +51,6 @@ from fit_finder.tour.plain import (
     NOT_SAVED,
     APPROACH_CAPTION,
     POWER_BI_PARAGRAPH,
-    SAVED_NOTICE,
     SHOW_CALL,
     UNSAVED_VISIT,
     dollar_line,
@@ -791,8 +790,6 @@ def _week_one(backend: str, state: TourState, guide: GuideState) -> None:
     """Data first. Show me reveals only the finding and the note."""
     with st.spinner(_loading(backend)):
         walk = _walk(guide, backend)
-    if walk.get("waking"):
-        st.info(SAVED_NOTICE)
     _render_week(1, walk, guide)
     _talk(1, walk, revealed=state.shown)
     if state.shown:
