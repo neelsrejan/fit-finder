@@ -90,29 +90,27 @@ def week_facts(week: int, walk: dict[str, Any] | None, *, revealed: bool = False
 
     Week 1 gets the shopper card and the review chart that are already on the page.
     The size call, the miss, and the illustration dollars stay out of week 1.
-    ``revealed`` does not add those fields. Show me only unlocks the finding block.
+    Later weeks add only the chart on that page. The size recommendation waits for Show me.
     """
-    del revealed
     walk = walk or {}
     profile = walk.get("profile") or {}
     prediction = walk.get("prediction") or {}
     metrics = walk.get("metrics") or {}
-    chosen = str(metrics.get("chosen_model") or "")
-    test = (metrics.get("test") or {}).get(chosen) or {}
     experiment = walk.get("experiment") or {}
-    facts: dict[str, Any] = {"week": int(week), "reviews": profile.get("rows")}
-    if int(week) == 1:
+    if int(week) <= 1:
+        facts: dict[str, Any] = {"week": 1, "reviews": profile.get("rows")}
         facts.update(_week_one_context(profile, walk.get("case") or {}))
         return facts
-    if int(week) >= 2:
-        facts["ordered_size"] = prediction.get("ordered_size")
-        facts["suggested_size"] = prediction.get("recommended_size")
-        facts["confidence"] = prediction.get("confidence")
-    if int(week) >= 3:
-        facts["average_miss"] = test.get("log_loss")
-    if int(week) >= 4:
-        facts["illustration_dollars"] = experiment.get("illustrative_dollars")
-    return facts
+    if int(week) == 2:
+        return _week_two_context(prediction, walk.get("request") or {}, revealed=revealed)
+    if int(week) == 3:
+        return _week_three_context(
+            walk.get("recommendations") or [],
+            metrics,
+            revealed=revealed,
+            prediction=prediction,
+        )
+    return _week_four_context(experiment, prediction, revealed=revealed)
 
 
 def advise(
@@ -232,6 +230,87 @@ def _week_one_context(profile: dict[str, Any], case: dict[str, Any]) -> dict[str
             "price": case.get("price"),
         }
     return context
+
+
+def _percent_points(value: float) -> int:
+    return int(float(value) * 100 + 0.5)
+
+
+def _bar_chart(title: str, names: list[str], percents: list[int]) -> dict[str, Any]:
+    return {
+        "title": title,
+        "categories": names,
+        "counts": percents,
+        "shares": [{"word": name, "percent": percent} for name, percent in zip(names, percents)],
+    }
+
+
+def _week_two_context(prediction: dict[str, Any], request: dict[str, Any], *, revealed: bool) -> dict[str, Any]:
+    order = ["small", "fit", "large"]
+    probs = prediction.get("probabilities") or {}
+    percents = [_percent_points(float(probs.get(name) or 0)) for name in order]
+    facts: dict[str, Any] = {
+        "week": 2,
+        "ordered_size": prediction.get("ordered_size") or request.get("size_index"),
+        "height_in": request.get("height_in"),
+        "charts": [_bar_chart("Chance of each word", order, percents)],
+    }
+    if revealed:
+        facts["suggested_size"] = prediction.get("recommended_size")
+    return facts
+
+
+def _week_three_context(
+    recommendations: list[dict],
+    metrics: dict[str, Any],
+    *,
+    revealed: bool,
+    prediction: dict[str, Any],
+) -> dict[str, Any]:
+    rows = list(recommendations)[:5]
+    names = [f"Item {index}" for index in range(1, len(rows) + 1)]
+    counts = [int(row.get("n_reviews") or 0) for row in rows]
+    fit_percents = [_percent_points(float(row.get("fit_rate") or 0)) for row in rows]
+    labels = ["Most common word", "Simple score", "Many small rules"]
+    keys = ("majority", "logistic", "lightgbm")
+    test = metrics.get("test") or {}
+    misses = [round(float((test.get(key) or {}).get("log_loss") or 0), 2) for key in keys]
+    correct = [_percent_points(float((test.get(key) or {}).get("accuracy") or 0)) for key in keys]
+    facts: dict[str, Any] = {
+        "week": 3,
+        "charts": [
+            {
+                "title": "How many reviews each similar item has",
+                "categories": names,
+                "counts": counts,
+                "shares": [{"word": name, "percent": percent} for name, percent in zip(names, fit_percents)],
+            },
+            _bar_chart("Called correctly", labels, correct),
+        ],
+        "miss": dict(zip(labels, misses)),
+    }
+    if revealed:
+        facts["ordered_size"] = prediction.get("ordered_size")
+        facts["suggested_size"] = prediction.get("recommended_size")
+    return facts
+
+
+def _week_four_context(experiment: dict[str, Any], prediction: dict[str, Any], *, revealed: bool) -> dict[str, Any]:
+    names = ["No-suggestion group", "Suggestion group"]
+    percents = [
+        _percent_points(float(experiment.get("return_rate_no_recs") or 0)),
+        _percent_points(float(experiment.get("return_rate_recs") or 0)),
+    ]
+    facts: dict[str, Any] = {
+        "week": 4,
+        "shoppers": experiment.get("n_shoppers"),
+        "dollars": experiment.get("illustrative_dollars"),
+        "charts": [_bar_chart("Simulated return rate by group", names, percents)],
+    }
+    if revealed:
+        facts["ordered_size"] = prediction.get("ordered_size")
+        facts["suggested_size"] = prediction.get("recommended_size")
+    return facts
 
 
 def _grounded(facts: dict[str, Any], question: str, *, revealed: bool) -> str:
@@ -482,7 +561,7 @@ def _allowed_sizes(facts: dict[str, Any]) -> set[float]:
 def _prompt(facts: dict[str, Any], question: str, *, revealed: bool) -> tuple[str, str]:
     system = (
         "Answer the visitor's question directly in two or three sentences. "
-        "Interpret the review chart with the counts and the rounded shares in the context. "
+        "Interpret this week's chart with the counts and the rounded shares in the context. "
         "Say what the mix suggests, and include those numbers. "
         "Then say what the chart cannot show. It is not a prediction for this shopper, "
         "and it does not show money kept from a purchase. "
@@ -491,7 +570,7 @@ def _prompt(facts: dict[str, Any], question: str, *, revealed: bool) -> tuple[st
         "Do not mention a vendor, a key, or a file path."
     )
     if not revealed:
-        system += " The size call is not available yet. Do not guess it."
+        system += " Do not state a size recommendation."
     payload = {"context": facts, "question": question or "What does the chart show?"}
     return system, json.dumps(payload)
 
