@@ -51,7 +51,6 @@ from fit_finder.tour.plain import (
     NOT_SAVED,
     APPROACH_CAPTION,
     POWER_BI_PARAGRAPH,
-    SHOW_CALL,
     UNSAVED_VISIT,
     dollar_line,
     item_rows,
@@ -737,83 +736,96 @@ def _week_page(backend: str) -> None:
     st.caption(progress_caption(state.week, week.title))
     st.write(week.intro)
     guide = GuideState()
-    if state.week == 1:
-        _week_one(backend, state, guide)
+    _week_flow(backend, state, guide)
+
+
+def _visible_week(number: int, walk: dict, guide: GuideState) -> None:
+    if number == 1:
+        _render_week(1, walk, guide)
         return
-    if st.button(week.show_label, key="show-me") or st.session_state.get("tour_pending_show"):
-        state = _complete_show(state, backend)
-        st.session_state.tour_shown = state.shown
-        st.session_state.tour_banner = state.banner
-        st.session_state.tour_banner_week = state.banner_week
-        st.session_state.tour_banner_action = state.banner_action
-    if state.shown and state.week == 2:
-        st.caption(SHOW_CALL)
-    if state.shown:
-        with st.spinner(_loading(backend)):
-            walk = _walk(guide, backend)
-        _render_week(state.week, walk, guide)
-    locked = bool(st.session_state.get("tour_write_lock"))
-    if state.week != 1 or state.shown:
-        if st.button("Save this week's note", key="save-note", disabled=locked):
-            _save(state, state.week)
-    if banner_text(state) and state.banner_action == "save":
-        st.info(state.banner)
-    if state.week < 4:
-        if state.week > 1 and st.button("Back", key="tour-back"):
-            _mark_scroll(go_week(state, state.week - 1))
-        if st.button(
-            "Next",
-            key=PRIMARY_KEY,
-            type="primary",
-            disabled=state.week == 1 and not state.shown,
-        ):
-            if state.week != 1 or state.shown:
-                _mark_scroll(next_week(state))
-    else:
-        if st.button("Resolve", key="resolve", disabled=locked):
-            _resolve(state)
-        if banner_text(state) and state.banner_action == "resolve":
-            st.info(state.banner)
-        back, done = st.columns(2)
-        with back:
-            if st.button("Back", key="tour-back"):
-                _mark_scroll(go_week(state, state.week - 1))
-        with done:
-            if st.button("Finish", key="finish", type="primary"):
-                _mark_scroll(finish(state))
+    if number == 2:
+        st.subheader("The size she is considering")
+        st.dataframe(request_rows(walk["request"]), width="stretch", hide_index=True)
+        st.subheader("The size call")
+        if walk.get("prediction"):
+            st.plotly_chart(probability_figure(walk["prediction"]), width="stretch", config={"displayModeBar": False})
+        return
+    if number == 3:
+        st.subheader("Similar items")
+        rows = walk.get("recommendations") or []
+        if rows:
+            st.plotly_chart(review_count_figure(rows), width="stretch", config={"displayModeBar": False})
+            st.dataframe(item_rows(rows), width="stretch", hide_index=True)
+        st.subheader("Was the model any good")
+        metrics = walk["metrics"]
+        chosen = metrics["chosen_model"]
+        test = metrics["test"][chosen]
+        c1, c2 = st.columns(2)
+        c1.metric("Average miss", f'{test["log_loss"]:.2f}')
+        c2.metric("Share of reviews called correctly", f'{test["accuracy"]:.0%}')
+        st.plotly_chart(logloss_figure(metrics), width="stretch", config={"displayModeBar": False})
+        st.dataframe(comparison_frame(metrics), width="stretch", hide_index=True, height="content")
+        return
+    st.subheader("What is simulated")
+    st.plotly_chart(experiment_figure(walk["experiment"]), width="stretch", config={"displayModeBar": False})
+    st.dataframe(simulated_rows(walk), width="stretch", hide_index=True, height="content")
 
 
-def _week_one(backend: str, state: TourState, guide: GuideState) -> None:
-    """Data first. Show me reveals only the finding and the note."""
+def _shown_plan(week: int, walk: dict) -> None:
+    if week in (2, 4):
+        st.write(size_change(walk.get("prediction")))
+    elif week == 3:
+        st.write(trust_sentence(walk.get("prediction")))
+
+
+def _week_flow(backend: str, state: TourState, guide: GuideState) -> None:
+    """Charts first. Show me reveals only the finding and the plan."""
     with st.spinner(_loading(backend)):
         walk = _walk(guide, backend)
-    _render_week(1, walk, guide)
-    _talk(1, walk, revealed=state.shown)
+    _visible_week(state.week, walk, guide)
+    _talk(state.week, walk, revealed=state.shown)
+    locked = bool(st.session_state.get("tour_write_lock"))
     if state.shown:
-        _finding(1, walk)
-        locked = bool(st.session_state.get("tour_write_lock"))
+        _finding(state.week, walk)
+        _shown_plan(state.week, walk)
         if st.button("Save this week's note", key="save-note", disabled=locked):
-            _save(state, 1)
+            _save(state, state.week)
         if banner_text(state) and state.banner_action == "save":
             st.info(state.banner)
-    show, forward = st.columns(2)
-    with show:
-        if st.button(
-            "Show me",
-            key="show-me",
-            type="primary" if not state.shown else "secondary",
-            disabled=state.shown,
-        ):
-            _put(show_week(state))
-    with forward:
-        if st.button(
-            "Next",
-            key=PRIMARY_KEY,
-            type="primary" if state.shown else "secondary",
-            disabled=not state.shown,
-        ):
+    if state.week < 4:
+        show, forward = st.columns(2)
+        with show:
+            if st.button(
+                "Show me",
+                key="show-me",
+                type="primary" if not state.shown else "secondary",
+                disabled=state.shown,
+            ):
+                _put(show_week(state))
+        with forward:
+            if st.button(
+                "Next",
+                key=PRIMARY_KEY,
+                type="primary" if state.shown else "secondary",
+                disabled=not state.shown,
+            ):
+                if state.shown:
+                    _mark_scroll(next_week(state))
+        return
+    if st.button("Show me", key="show-me", type="primary" if not state.shown else "secondary", disabled=state.shown):
+        _put(show_week(state))
+    if st.button("Resolve", key="resolve", disabled=locked):
+        _resolve(state)
+    if banner_text(state) and state.banner_action == "resolve":
+        st.info(state.banner)
+    back, done = st.columns(2)
+    with back:
+        if st.button("Back", key="tour-back"):
+            _mark_scroll(go_week(state, state.week - 1))
+    with done:
+        if st.button("Finish", key="finish", type="primary", disabled=not state.shown):
             if state.shown:
-                _mark_scroll(next_week(state))
+                _mark_scroll(finish(state))
 
 
 def main() -> None:
