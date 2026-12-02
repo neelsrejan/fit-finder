@@ -891,6 +891,50 @@ def test_rounded_bar_shares_are_allowed_and_a_cut_sentence_is_dropped(monkeypatc
     assert "not on this chart" in cut.note or "cut off" in cut.note
 
 
+def test_later_weeks_use_their_charts_and_hide_the_recommendation():
+    from fit_finder.tour.agent import advise, week_facts
+
+    walk = {
+        "profile": {"rows": 275334, "users": 153529, "items": 7228, "fit": {"fit": 1, "small": 1, "large": 1}},
+        "prediction": {
+            "ordered_size": 8,
+            "recommended_size": 6,
+            "probabilities": {"small": 0.2, "fit": 0.5, "large": 0.3},
+        },
+        "request": {"size_index": 8, "height_in": 65},
+        "recommendations": [{"n_reviews": 40, "fit_rate": 0.62}],
+        "metrics": {
+            "test": {
+                "majority": {"log_loss": 0.7, "accuracy": 0.6},
+                "logistic": {"log_loss": 0.64, "accuracy": 0.7},
+                "lightgbm": {"log_loss": 0.66, "accuracy": 0.68},
+            }
+        },
+        "experiment": {
+            "n_shoppers": 200,
+            "return_rate_no_recs": 0.12,
+            "return_rate_recs": 0.08,
+            "illustrative_dollars": 4640,
+        },
+    }
+    hidden = week_facts(2, walk, revealed=False)
+    assert hidden["charts"][0]["title"] == "Chance of each word"
+    assert "suggested_size" not in hidden
+    assert "4640" not in __import__("json").dumps(hidden)
+    answer = advise(hidden, "What size should she change to?", revealed=False)
+    assert "behind Show me" in answer.text
+    assert "to 6" not in answer.text
+    assert week_facts(2, walk, revealed=True)["suggested_size"] == 6
+    third = week_facts(3, walk, revealed=False)
+    assert third["charts"][0]["counts"] == [40]
+    assert "4640" not in __import__("json").dumps(third)
+    fourth = week_facts(4, walk, revealed=False)
+    assert fourth["dollars"] == 4640
+    assert "suggested_size" not in fourth
+    one = week_facts(1, walk, revealed=True)
+    assert "suggested_size" not in one and "4640" not in __import__("json").dumps(one)
+
+
 def test_share_percents_are_not_free_counts_and_decimals_stay_in_one_sentence(monkeypatch):
     import httpx
 

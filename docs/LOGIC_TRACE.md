@@ -25,3 +25,5 @@ Week 1 does not include the size call, the test miss, or the illustration dollar
 With no key, the reply quotes the same chart counts and the note says the hosted model is not connected. A question that asks for the size call before Show me is told that call stays behind Show me, and the reply still quotes the chart.
 
 `_talk` passes `revealed=state.shown`. `_finding` runs only after Show me and calls `advise` with `revealed=True`.
+
+Weeks 2, 3, and 4 use the same order. Each week's chart and table are on the first load. The agent sits under them and receives only that week's bars. The size recommendation is added after Show me. Week 1 still omits the size call, the miss, and the illustration dollars.
