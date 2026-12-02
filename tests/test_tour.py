@@ -808,3 +808,86 @@ def test_a_failed_groq_call_names_the_status_and_a_retired_model_is_replaced(mon
     assert seen["model"] == DEFAULT_GROQ_MODEL == "qwen/qwen3.8-27b"
     assert live.fallback is False
     assert "80" in live.text
+
+
+def test_rounded_bar_shares_are_allowed_and_a_cut_sentence_is_dropped(monkeypatch):
+    from fit_finder.tour.agent import advise, numbers_match, week_facts
+
+    monkeypatch.setenv("GROQ_API_KEY", "sk-test-key")
+    monkeypatch.delenv("LLM_BACKEND", raising=False)
+    monkeypatch.delenv("GROQ_MODEL", raising=False)
+    facts = week_facts(
+        1,
+        {
+            "profile": {
+                "rows": 275334,
+                "users": 153529,
+                "items": 7228,
+                "fit": {"fit": 198815, "small": 38753, "large": 37766},
+            },
+            "case": {"title": "Rivet dress", "category": "dress", "size_index": 8, "height_in": 65, "price": 128},
+            "prediction": {"recommended_size": 6, "confidence": 0.66},
+            "metrics": {"chosen_model": "logistic", "test": {"logistic": {"log_loss": 0.69}}},
+            "experiment": {"illustrative_dollars": 4640},
+        },
+        revealed=False,
+    )
+    shares = {row["word"]: row["percent"] for row in facts["charts"][0]["shares"]}
+    assert shares == {"fit": 72, "small": 14, "large": 14}
+    assert "4640" not in __import__("json").dumps(facts)
+    assert "recommended_size" not in facts
+    reading = "Fit is 72% of the 275,334 reviews. Small and large are about 14% each."
+    assert numbers_match(reading, facts)
+    assert not numbers_match("There is a 66% chance of a good fit.", facts)
+
+    answer = advise(
+        facts,
+        "What does the review chart show, and is it a good sign?",
+        transport=_groq_reply(
+            "Fit is 72% of the 275,334 reviews, so most reviews used that word. "
+            "Small and large are about 14% each. "
+            "The chart cannot show whether this dress will fit her."
+        ),
+        revealed=False,
+    )
+    assert answer.fallback is False
+    assert "72%" in answer.text
+    assert answer.note == ""
+
+    counted = advise(
+        facts,
+        "about how many of the reviews mention fit?",
+        transport=_groq_reply("About 198,815 of the 275,334 reviews, 72%, used the word fit."),
+        revealed=False,
+    )
+    assert counted.fallback is False
+    assert "198,815" in counted.text
+    assert "72%" in counted.text
+    assert counted.note == ""
+
+    savings = advise(
+        facts,
+        "How much would I save?",
+        transport=_groq_reply(
+            "The chart does not show savings. The dress on the page costs $128."
+        ),
+        revealed=False,
+    )
+    assert savings.fallback is False
+    assert "128" in savings.text
+    assert "4,640" not in savings.text
+
+    cut = advise(
+        facts,
+        "What does the review chart show, and is it a good sign?",
+        transport=_groq_reply(
+            'The chart shows 198,815 reviews for the word "fit," 38,753 for "small," and 37,766 for "large. '
+            "About 66% would be a good sign."
+        ),
+        revealed=False,
+    )
+    assert cut.fallback is True
+    assert '"large.' not in cut.text
+    assert cut.text.count('"') % 2 == 0
+    assert "66%" not in cut.text
+    assert "not on this chart" in cut.note or "cut off" in cut.note
