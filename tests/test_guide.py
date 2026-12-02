@@ -266,7 +266,10 @@ def test_hosted_shell_matches_the_invalid_agent_theme_and_has_no_secret():
     assert "kaggle_key=" not in blob.lower()
     weeks = (ROOT / "src" / "fit_finder" / "tour" / "weeks.py").read_text()
     assert "Week {int(week)} of 4" in (ROOT / "src" / "fit_finder" / "tour" / "chrome.py").read_text()
-    assert "Show me the reviews" in weeks
+    assert "Show me the reviews" not in weeks
+    assert "st.sidebar" not in app
+    assert "st.radio" not in app
+    assert "st.expander" not in app
     assert "Next" in app
     assert 'key="resolve"' in app
     assert ' "app" / "streamlit_app.py"' in wrapper
@@ -306,12 +309,17 @@ def test_streamlit_app_walks_four_weeks(monkeypatch):
     assert not app.exception, app.exception
     text = _visible(app)
     assert "Week 1 of 4" in text
-    assert "Show me the reviews" in text
+    assert "Show me the reviews" not in text
+    assert "On this page" not in text
+    assert "st.sidebar" not in (ROOT / "app" / "streamlit_app.py").read_text()
+    assert "Owner" not in text
+    assert not list(app.radio)
     assert "Change size" not in text
-    assert "Ask the agent" not in text
+    assert "Ask the agent" in text
     assert "This week's finding" not in text
     assert "Save this week's note" not in text
-    _click(app, "Show me the reviews").run()
+    assert "practice set" in text.lower()
+    _click(app, "Show me").run()
     assert not app.exception, app.exception
     shown = _visible(app)
     assert "practice set" in shown.lower()

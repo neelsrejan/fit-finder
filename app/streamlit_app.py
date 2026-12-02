@@ -43,7 +43,6 @@ from fit_finder.tour.chrome import PRIMARY_KEY, accent_css, progress_caption
 from fit_finder.tour.notes import (
     connect_neon,
     fresh_session_id,
-    passcode_decision,
     resolve_session,
     save_note,
 )
@@ -237,24 +236,6 @@ def _loading(backend: str) -> str:
     )
 
 
-def _sidebar() -> None:
-    with st.sidebar:
-        st.header("Walkthrough")
-        st.caption("Next and Back keep the order. The list jumps. Free explore is for your own size.")
-        st.toggle("Free explore", key="explore")
-        labels = _labels()
-        picked = st.radio("Step", labels, key="step_radio", label_visibility="collapsed")
-        number = labels.index(picked) + 1
-        if number != int(st.session_state.step):
-            st.session_state.pending_state = {
-                "step": number,
-                "preset_id": st.session_state.preset_id,
-                "size_index": st.session_state.size_index,
-                "explore": False,
-            }
-            st.rerun()
-
-
 def _banner(text: str) -> None:
     st.markdown(f'<div class="banner">{html.escape(text)}</div>', unsafe_allow_html=True)
 
@@ -335,9 +316,9 @@ def _call(walk: dict) -> None:
     prediction = walk["prediction"]
     st.write(size_story(prediction, walk.get("recommendations") or []))
     st.plotly_chart(probability_figure(prediction), width="stretch", config={"displayModeBar": False})
-    with st.expander("Technical details"):
-        loss = walk["metrics"]["test"][walk["metrics"]["chosen_model"]]["log_loss"]
-        st.caption(model_note(float(loss)))
+    st.markdown("**Technical details**")
+    loss = walk["metrics"]["test"][walk["metrics"]["chosen_model"]]["log_loss"]
+    st.caption(model_note(float(loss)))
 
 
 def _similar(walk: dict) -> None:
@@ -362,14 +343,14 @@ def _quality(walk: dict) -> None:
     st.caption(APPROACH_CAPTION)
     st.caption(trust_sentence(walk.get("prediction")))
     st.caption("Lower bars are closer to the reviews. The darkest bar is the model this demo uses.")
-    with st.expander("Technical details"):
-        details = comparison_frame(metrics)
-        st.dataframe(details, width="stretch", hide_index=True, height="content")
-        if walk["backend"] == "synthetic":
-            st.caption("The chart is the public-run check. The size call on this run is the practice fixture.")
-        else:
-            training = (walk.get("health") or {}).get("training_rows")
-            st.caption(training_line(None if training is None else int(training)))
+    st.markdown("**Technical details**")
+    details = comparison_frame(metrics)
+    st.dataframe(details, width="stretch", hide_index=True, height="content")
+    if walk["backend"] == "synthetic":
+        st.caption("The chart is the public-run check. The size call on this run is the practice fixture.")
+    else:
+        training = (walk.get("health") or {}).get("training_rows")
+        st.caption(training_line(None if training is None else int(training)))
 
 
 def _simulated(walk: dict) -> None:
@@ -380,8 +361,8 @@ def _simulated(walk: dict) -> None:
     st.write(dollar_line(walk["experiment"]["illustrative_dollars"]))
     rows = simulated_rows(walk)
     st.dataframe(rows, width="stretch", hide_index=True, height="content")
-    with st.expander("Why there is no public chart"):
-        st.write(POWER_BI_PARAGRAPH)
+    st.markdown("**Why there is no public chart**")
+    st.write(POWER_BI_PARAGRAPH)
     if load_powerbi_settings().service_principal:
         found = describe(load_powerbi_settings(), HttpxTransport())
         for link in found.get("links") or []:
@@ -719,12 +700,11 @@ def _finding(week: int, walk: dict) -> None:
     st.write(reply.text)
     if reply.note:
         st.caption(reply.note)
-    _talk(week, walk)
 
 
 def _talk(week: int, walk: dict) -> None:
     st.subheader("Talk to the agent")
-    st.caption("Ask about this week's result. The reply can use only the numbers on this page.")
+    st.caption("Ask about this week's result. The reply can use only the numbers above.")
     with st.form(f"talk-{week}", clear_on_submit=True):
         message = st.text_input("Your question", key=f"talk-text-{week}")
         submitted = st.form_submit_button("Ask the agent")
@@ -755,12 +735,10 @@ def _week_page(backend: str) -> None:
     st.progress(state.week / 4)
     st.caption(progress_caption(state.week, week.title))
     st.write(week.intro)
-    st.markdown("**On this page**")
-    for name in week.sections:
-        st.markdown(f"- {name}")
-    for term, meaning in week.gloss:
-        st.caption(f"{term}. {meaning}")
     guide = GuideState()
+    if state.week == 1:
+        _week_one(backend, state, guide)
+        return
     if st.button(week.show_label, key="show-me") or st.session_state.get("tour_pending_show"):
         state = _complete_show(state, backend)
         st.session_state.tour_shown = state.shown
@@ -772,11 +750,7 @@ def _week_page(backend: str) -> None:
     if state.shown:
         with st.spinner(_loading(backend)):
             walk = _walk(guide, backend)
-        if state.week == 1 and walk.get("waking"):
-            st.info(SAVED_NOTICE)
         _render_week(state.week, walk, guide)
-        if state.week == 1:
-            _finding(state.week, walk)
     locked = bool(st.session_state.get("tour_write_lock"))
     if state.week != 1 or state.shown:
         if st.button("Save this week's note", key="save-note", disabled=locked):
@@ -806,44 +780,46 @@ def _week_page(backend: str) -> None:
         with done:
             if st.button("Finish", key="finish", type="primary"):
                 _mark_scroll(finish(state))
-    with st.sidebar:
-        st.header("Weeks")
-        labels = [f"Week {item.number}. {item.title}" for item in WEEKS]
-        st.session_state.setdefault("week_radio", labels[state.week - 1])
-        picked = st.radio("Week", labels, key="week_radio", label_visibility="collapsed")
-        number = labels.index(picked) + 1
-        if number != state.week:
-            _mark_scroll(go_week(state, number))
-        if banner_text(state) and state.banner_action == "owner":
+
+
+def _week_one(backend: str, state: TourState, guide: GuideState) -> None:
+    """Data first. Show me reveals only the finding and the note."""
+    with st.spinner(_loading(backend)):
+        walk = _walk(guide, backend)
+    if walk.get("waking"):
+        st.info(SAVED_NOTICE)
+    _render_week(1, walk, guide)
+    _talk(1, walk)
+    if state.shown:
+        _finding(1, walk)
+        locked = bool(st.session_state.get("tour_write_lock"))
+        if st.button("Save this week's note", key="save-note", disabled=locked):
+            _save(state, 1)
+        if banner_text(state) and state.banner_action == "save":
             st.info(state.banner)
-        with st.expander("Owner"):
-            entered = st.text_input("Passcode", type="password", key="owner-pass")
-            if st.button("Mark this visit as the owner", key="owner-mark"):
-                expected = os.environ.get("FIT_FINDER_OWNER_PASSCODE", "")
-                ok, attempts, message = passcode_decision(
-                    entered,
-                    expected,
-                    int(st.session_state.tour_pass_attempts),
-                )
-                st.session_state.tour_pass_attempts = attempts
-                if ok:
-                    owner_state = TourState(
-                        week=state.week,
-                        shown=state.shown,
-                        session_id=state.session_id if state.session_id.startswith("owner-") else f"owner-{state.session_id}",
-                        owner=True,
-                        banner="This visit can write owner notes. Visitor notes stay untouched.",
-                        banner_week=state.week,
-                        banner_action="owner",
-                    )
-                    _put(owner_state)
-                else:
-                    _put(remember(state, action="owner", text=message))
+    show, forward = st.columns(2)
+    with show:
+        if st.button(
+            "Show me",
+            key="show-me",
+            type="primary" if not state.shown else "secondary",
+            disabled=state.shown,
+        ):
+            _put(show_week(state))
+    with forward:
+        if st.button(
+            "Next",
+            key=PRIMARY_KEY,
+            type="primary" if state.shown else "secondary",
+            disabled=not state.shown,
+        ):
+            if state.shown:
+                _mark_scroll(next_week(state))
 
 
 def main() -> None:
     apply_streamlit_secrets()
-    st.set_page_config(page_title="fit-finder", layout="wide")
+    st.set_page_config(page_title="fit-finder", layout="wide", initial_sidebar_state="collapsed")
     st.markdown(accent_css(), unsafe_allow_html=True)
     st.markdown(_STYLE, unsafe_allow_html=True)
     _init()

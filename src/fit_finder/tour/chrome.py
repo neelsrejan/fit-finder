@@ -22,19 +22,57 @@ def progress_caption(week: int, title: str) -> str:
 def accent_css() -> str:
     return f"""
 <style>
+[data-testid="stSidebar"],
+[data-testid="stSidebarCollapsedControl"],
+[data-testid="collapsedControl"],
+[data-testid="stSidebarCollapseButton"],
+[data-testid="stExpandSidebarButton"],
+button[title="Expand sidebar"],
+button[title="Collapse sidebar"] {{
+  display: none !important;
+  visibility: hidden !important;
+  width: 0 !important;
+  min-width: 0 !important;
+  height: 0 !important;
+  pointer-events: none !important;
+}}
+[data-testid="stAppViewContainer"] {{
+  margin-left: 0 !important;
+}}
 .block-container {{
   padding-top: 1.2rem !important;
   padding-bottom: 5rem !important;
   max-width: 980px;
 }}
-div[class*="st-key-{PRIMARY_KEY}"] button {{
+button[kind="primary"],
+button[kind="primary"]:hover,
+button[kind="primary"]:focus,
+button[kind="primary"]:active,
+button[kind="primary"]:disabled,
+[data-testid="stFormSubmitButton"] button,
+[data-testid="stFormSubmitButton"] button:hover,
+[data-testid="stFormSubmitButton"] button:focus,
+[data-testid="stFormSubmitButton"] button:disabled,
+[data-testid="stDownloadButton"] button[kind="primary"],
+[data-testid="stLinkButton"] a,
+[data-testid="stLinkButton"] a:hover,
+[data-testid="stLinkButton"] a:focus {{
   background: {ACCENT} !important;
+  background-color: {ACCENT} !important;
   color: {BANNER_FG} !important;
-  border: 2px solid {ACCENT} !important;
-  font-weight: 650 !important;
+  border-color: {ACCENT} !important;
+  opacity: 1 !important;
+}}
+button[kind="primary"] p,
+button[kind="primary"] span,
+button[kind="primary"]:disabled p,
+[data-testid="stFormSubmitButton"] button p,
+[data-testid="stFormSubmitButton"] button span,
+[data-testid="stLinkButton"] a p,
+[data-testid="stLinkButton"] a span {{
+  color: {BANNER_FG} !important;
 }}
 button[kind="secondary"],
-div[class*="st-key-show-me"] button,
 div[class*="st-key-save-note"] button,
 div[class*="st-key-resolve"] button,
 div[class*="st-key-jump-"] button {{

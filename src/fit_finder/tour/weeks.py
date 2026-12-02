@@ -29,7 +29,7 @@ WEEKS: tuple[Week, ...] = (
             "A shopper is holding one dress. This week shows who she is, "
             "and the public reviews the size call was trained on."
         ),
-        show_label="Show me the reviews",
+        show_label="Show me",
         sections=("The question", "The reviews"),
         gloss=(
             ("Fit", "The word the reviewer used. It is not a return."),
