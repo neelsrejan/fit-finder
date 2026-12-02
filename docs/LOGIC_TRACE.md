@@ -12,7 +12,7 @@ The live sentence "The hosted model is not connected, so this is the saved wordi
 
 ## Context
 
-`week_facts` builds the context from the walk. For week 1 it includes the review total, shopper count, item count, source counts, the shopper card (title, category, size on the page, height, price), and one chart record. The chart title is "Reviews by the word the shopper used". The categories are fit, small, and large. The counts are the bar heights. The y-axis is the number of reviews.
+`week_facts` builds the context from the walk. For week 1 it includes the review total, shopper count, item count, source split with the names on the page, the shopper card (title, category, size on the page, height, price), and one chart record. It also stores reviews per shopper, rounded to hundredths, and reviews minus shoppers. The chart title is "Reviews by the word the shopper used". The categories are fit, small, and large. The counts are the bar heights. The y-axis is the number of reviews. A claim such as "more reviews than customers" is answered from those metrics. The prompt tells the model to judge the claim first.
 
 Week 1 does not include the size call, the test miss, or the illustration dollars, before or after Show me. Those stay on later weeks.
 
