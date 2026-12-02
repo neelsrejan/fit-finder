@@ -38,6 +38,7 @@ from fit_finder.guide.client import (
 )
 from fit_finder.guide.scenario import CASES, get_case, history_plain
 from fit_finder.guide.steps import STEPS, GuideState
+from fit_finder.tour.agent import advise, week_facts
 from fit_finder.tour.chrome import PRIMARY_KEY, accent_css, progress_caption
 from fit_finder.tour.notes import (
     connect_neon,
@@ -91,6 +92,8 @@ _SECRET_NAMES = (
     "POWER_BI_CLIENT_SECRET",
     "POWER_BI_WORKSPACE_ID",
     "POWER_BI_PUBLISH_URL",
+    "GROQ_API_KEY",
+    "GROQ_MODEL",
 )
 
 _STYLE = """
@@ -157,6 +160,10 @@ def _init() -> None:
     st.session_state.setdefault("tour_pass_attempts", 0)
     st.session_state.setdefault("tour_finished", False)
     st.session_state.setdefault("tour_pending_show", False)
+    st.session_state.setdefault("tour_insights", {})
+    st.session_state.setdefault("tour_talk", {})
+    st.session_state.setdefault("tour_write_lock", "")
+    st.session_state.setdefault("tour_plan_text", "")
 
 
 def _apply_pending() -> None:
@@ -594,6 +601,9 @@ def _render_week(number: int, walk: dict, guide: GuideState) -> None:
 
 
 def _save(state: TourState, week_number: int) -> None:
+    if st.session_state.get("tour_write_lock"):
+        return
+    st.session_state.tour_write_lock = "save"
     st.session_state.tour_busy = True
     try:
         store = _note_store()
@@ -619,10 +629,14 @@ def _save(state: TourState, week_number: int) -> None:
         text = "The note was not saved."
     finally:
         st.session_state.tour_busy = False
+        st.session_state.tour_write_lock = ""
     _put(remember(state, action="save", text=text))
 
 
 def _resolve(state: TourState) -> None:
+    if st.session_state.get("tour_write_lock"):
+        return
+    st.session_state.tour_write_lock = "resolve"
     st.session_state.tour_busy = True
     try:
         store = _note_store()
@@ -644,6 +658,7 @@ def _resolve(state: TourState) -> None:
         text = "The notes from this visit were not closed."
     finally:
         st.session_state.tour_busy = False
+        st.session_state.tour_write_lock = ""
     _put(remember(state, action="resolve", text=text))
 
 
@@ -692,6 +707,40 @@ def _finish_screen(backend: str) -> None:
         _mark_scroll(restart(_tour()))
 
 
+def _finding(week: int, walk: dict) -> None:
+    cache = st.session_state.setdefault("tour_insights", {})
+    if week not in cache:
+        cache[week] = advise(week_facts(week, walk))
+    reply = cache[week]
+    st.markdown("**This week's finding**")
+    st.write(reply.text)
+    if reply.note:
+        st.caption(reply.note)
+    _talk(week, walk)
+
+
+def _talk(week: int, walk: dict) -> None:
+    st.subheader("Talk to the agent")
+    st.caption("Ask about this week's result. The reply can use only the numbers on this page.")
+    with st.form(f"talk-{week}", clear_on_submit=True):
+        message = st.text_input("Your question", key=f"talk-text-{week}")
+        submitted = st.form_submit_button("Ask the agent")
+    if submitted and str(message or "").strip():
+        st.session_state.tour_talk = {
+            "week": week,
+            "question": str(message).strip(),
+            "reply": advise(week_facts(week, walk), str(message).strip()),
+        }
+        st.rerun()
+    last = st.session_state.get("tour_talk") or {}
+    if int(last.get("week") or 0) == week and last.get("reply") is not None:
+        st.markdown("**You asked.** " + str(last.get("question") or ""))
+        reply = last["reply"]
+        st.write(reply.text)
+        if reply.note:
+            st.caption(reply.note)
+
+
 def _week_page(backend: str) -> None:
     st.session_state.tour_busy = False
     state = _tour()
@@ -722,17 +771,27 @@ def _week_page(backend: str) -> None:
         if state.week == 1 and walk.get("waking"):
             st.info(SAVED_NOTICE)
         _render_week(state.week, walk, guide)
-    if st.button("Save this week's note", key="save-note"):
-        _save(state, state.week)
+        if state.week == 1:
+            _finding(state.week, walk)
+    locked = bool(st.session_state.get("tour_write_lock"))
+    if state.week != 1 or state.shown:
+        if st.button("Save this week's note", key="save-note", disabled=locked):
+            _save(state, state.week)
     if banner_text(state) and state.banner_action == "save":
         st.info(state.banner)
     if state.week < 4:
         if state.week > 1 and st.button("Back", key="tour-back"):
             _mark_scroll(go_week(state, state.week - 1))
-        if st.button("Next", key=PRIMARY_KEY, type="primary"):
-            _mark_scroll(next_week(state))
+        if st.button(
+            "Next",
+            key=PRIMARY_KEY,
+            type="primary",
+            disabled=state.week == 1 and not state.shown,
+        ):
+            if state.week != 1 or state.shown:
+                _mark_scroll(next_week(state))
     else:
-        if st.button("Resolve", key="resolve"):
+        if st.button("Resolve", key="resolve", disabled=locked):
             _resolve(state)
         if banner_text(state) and state.banner_action == "resolve":
             st.info(state.banner)

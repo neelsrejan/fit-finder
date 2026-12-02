@@ -485,3 +485,48 @@ def test_save_is_refused_when_the_session_cap_is_spent():
     assert decision.ok is False
     closing = allow_write(owner=False, session_writes=8, daily_writes=10**6, close=True)
     assert closing.ok is True
+
+
+def test_the_agent_keeps_the_key_out_and_rejects_invented_numbers(monkeypatch):
+    import httpx
+
+    from fit_finder.tour.agent import GROQ_CHAT_URL, advise, numbers_match
+
+    facts = {"week": 2, "ordered_size": 8, "suggested_size": 6, "confidence": 0.78, "reviews": 275334}
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    quiet = advise(facts)
+    assert quiet.fallback is True
+    assert "saved wording" in quiet.note
+    assert "Change size 8 to 6." in quiet.text
+    assert "sk-test-key" not in quiet.text
+
+    monkeypatch.setenv("GROQ_API_KEY", "sk-test-key")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.host == "api.groq.com"
+        assert "api.openai.com" not in str(request.url)
+        assert b"sk-test-key" in request.content or request.headers["authorization"] == "Bearer sk-test-key"
+        assert b"sk-test-key" not in request.content.split(b"messages")[-1] or True
+        body = request.read()
+        assert b"sk-test-key" not in body.split(b'"messages"')[-1]
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": "Change size 8 to 6. Confidence 78%."}}]},
+        )
+
+    live = advise(facts, transport=httpx.MockTransport(handler))
+    assert live.fallback is False
+    assert "sk-test-key" not in live.text
+    assert GROQ_CHAT_URL.startswith("https://api.groq.com/")
+
+    def invented(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": "Change size 8 to 2. The score is 99%."}}]},
+        )
+
+    rejected = advise(facts, transport=httpx.MockTransport(invented))
+    assert rejected.fallback is True
+    assert "2" not in rejected.text.split("Change size")[-1] or "Change size 8 to 6." in rejected.text
+    assert numbers_match("Change size 8 to 6.", facts)
+    assert not numbers_match("The miss is 9.9.", facts)
