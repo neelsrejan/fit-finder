@@ -316,6 +316,8 @@ def test_streamlit_app_walks_four_weeks(monkeypatch):
     assert not list(app.radio)
     assert "Change size" not in text
     assert "Ask the agent" in text
+    assert "numbers above" not in text
+    assert "saved wording" not in text.lower()
     assert "This week's finding" not in text
     assert "Save this week's note" not in text
     assert "practice set" in text.lower()
@@ -330,7 +332,9 @@ def test_streamlit_app_walks_four_weeks(monkeypatch):
     assert "ReadTimeout" not in shown
     assert "This week's finding" in shown
     assert "Ask the agent" in shown
-    assert "saved wording" in shown.lower()
+    assert "saved wording" not in shown.lower()
+    assert "66%" not in shown
+    assert "Reviews by the word the shopper used" in shown
     for week, label in (
         (2, "Show me the size call"),
         (3, "Show me what to trust"),

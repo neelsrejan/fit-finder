@@ -93,6 +93,7 @@ _SECRET_NAMES = (
     "POWER_BI_PUBLISH_URL",
     "GROQ_API_KEY",
     "GROQ_MODEL",
+    "LLM_BACKEND",
 )
 
 _STYLE = """
@@ -694,7 +695,7 @@ def _finish_screen(backend: str) -> None:
 def _finding(week: int, walk: dict) -> None:
     cache = st.session_state.setdefault("tour_insights", {})
     if week not in cache:
-        cache[week] = advise(week_facts(week, walk))
+        cache[week] = advise(week_facts(week, walk, revealed=True), revealed=True)
     reply = cache[week]
     st.markdown("**This week's finding**")
     st.write(reply.text)
@@ -702,9 +703,9 @@ def _finding(week: int, walk: dict) -> None:
         st.caption(reply.note)
 
 
-def _talk(week: int, walk: dict) -> None:
+def _talk(week: int, walk: dict, *, revealed: bool) -> None:
     st.subheader("Talk to the agent")
-    st.caption("Ask about this week's result. The reply can use only the numbers above.")
+    st.caption("Ask about the shopper or the chart.")
     with st.form(f"talk-{week}", clear_on_submit=True):
         message = st.text_input("Your question", key=f"talk-text-{week}")
         submitted = st.form_submit_button("Ask the agent")
@@ -712,7 +713,11 @@ def _talk(week: int, walk: dict) -> None:
         st.session_state.tour_talk = {
             "week": week,
             "question": str(message).strip(),
-            "reply": advise(week_facts(week, walk), str(message).strip()),
+            "reply": advise(
+                week_facts(week, walk, revealed=revealed),
+                str(message).strip(),
+                revealed=revealed,
+            ),
         }
         st.rerun()
     last = st.session_state.get("tour_talk") or {}
@@ -789,7 +794,7 @@ def _week_one(backend: str, state: TourState, guide: GuideState) -> None:
     if walk.get("waking"):
         st.info(SAVED_NOTICE)
     _render_week(1, walk, guide)
-    _talk(1, walk)
+    _talk(1, walk, revealed=state.shown)
     if state.shown:
         _finding(1, walk)
         locked = bool(st.session_state.get("tour_write_lock"))

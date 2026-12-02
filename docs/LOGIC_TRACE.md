@@ -1,0 +1,27 @@
+# Week 1 agent logic trace
+
+The guided page is `app/streamlit_app.py`. Week 1 shows the shopper card and the review chart on first load. Show me reveals the finding and the note. The agent box sits under the chart.
+
+## Secrets and the model switch
+
+`main` (`app/streamlit_app.py`) calls `apply_streamlit_secrets` before the page renders. That copies `GROQ_API_KEY`, `GROQ_MODEL`, and `LLM_BACKEND` from Streamlit secrets into the environment when the environment does not already have them. The function does not print the values.
+
+`hosted_model_on` (`src/fit_finder/tour/agent.py`) is the switch. It is on when `GROQ_API_KEY` is non-empty and `LLM_BACKEND` is not `deterministic`, `off`, or `none`. An empty backend with a key uses Groq. CI leaves the key unset, so the page reads the chart instead of calling the network.
+
+The live sentence "The hosted model is not connected, so this is the saved wording." was that no-key path. The key was not in the app secrets until it was saved. `advise` never called Groq, and the reply ignored the question and the fit bars.
+
+## Context
+
+`week_facts` builds the context from the walk. For week 1 it includes the review total, shopper count, item count, source counts, the shopper card (title, category, size on the page, height, price), and one chart record. The chart title is "Reviews by the word the shopper used". The categories are fit, small, and large. The counts are the bar heights. The y-axis is the number of reviews.
+
+Week 1 does not include the size call, the test miss, or the illustration dollars, before or after Show me. Those stay on later weeks.
+
+## Reply
+
+`advise` sends that context and the visitor's question to Groq. The prompt tells the model the bars are counts, not a chance of a good fit.
+
+`numbers_match` rejects any figure that is not in the context. On week 1, `_invented_chance` also drops a sentence that states a percent, a chance, or a probability. A draft that is only an invented "66% chance" is replaced by the chart counts. The note says the figure was left out. It does not say the model is disconnected when the key is present.
+
+With no key, the reply quotes the same chart counts and the note says the hosted model is not connected. A question that asks for the size call before Show me is told that call stays behind Show me, and the reply still quotes the chart.
+
+`_talk` passes `revealed=state.shown`. `_finding` runs only after Show me and calls `advise` with `revealed=True`.
