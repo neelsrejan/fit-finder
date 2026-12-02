@@ -267,6 +267,9 @@ def test_hosted_shell_matches_the_invalid_agent_theme_and_has_no_secret():
     weeks = (ROOT / "src" / "fit_finder" / "tour" / "weeks.py").read_text()
     assert "Week {int(week)} of 4" in (ROOT / "src" / "fit_finder" / "tour" / "chrome.py").read_text()
     assert "Show me the reviews" not in weeks
+    assert "did not answer in time" not in app
+    assert "saved public reviews" not in app
+    assert "SAVED_NOTICE" not in app
     assert "st.sidebar" not in app
     assert "st.radio" not in app
     assert "st.expander" not in app

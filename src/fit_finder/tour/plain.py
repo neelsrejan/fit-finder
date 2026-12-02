@@ -130,7 +130,6 @@ def training_line(rows: int | None) -> str:
 
 
 SHOW_CALL = "The size call for this shopper is below."
-SAVED_NOTICE = "The free server did not answer in time, so these are the saved public reviews."
 UNSAVED_VISIT = "Saving isn't turned on in this demo."
 APPROACH_CAPTION = (
     "Most common word always picks the word reviewers use most. "
