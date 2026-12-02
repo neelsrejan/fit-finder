@@ -704,6 +704,9 @@ def _finish_screen(backend: str) -> None:
     if not os.environ.get("FIT_FINDER_DATABASE_URL", "").strip():
         st.write(UNSAVED_VISIT)
     if st.button("Start again", key="restart", type="primary"):
+        st.session_state.tour_talk = {}
+        st.session_state.tour_insights = {}
+        st.session_state.tour_write_lock = ""
         _mark_scroll(restart(_tour()))
 
 
@@ -743,6 +746,7 @@ def _talk(week: int, walk: dict) -> None:
 
 def _week_page(backend: str) -> None:
     st.session_state.tour_busy = False
+    st.session_state.tour_write_lock = ""
     state = _tour()
     if state.finished:
         _finish_screen(backend)
