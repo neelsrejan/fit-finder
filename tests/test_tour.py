@@ -488,19 +488,24 @@ def test_save_is_refused_when_the_session_cap_is_spent():
 
 
 def test_the_agent_keeps_the_key_out_and_rejects_invented_numbers(monkeypatch):
+    import json
+
     import httpx
 
-    from fit_finder.tour.agent import GROQ_CHAT_URL, advise, numbers_match
+    from fit_finder.tour.agent import GROQ_CHAT_URL, advise, hosted_model_on, numbers_match, week_facts
 
     facts = {"week": 2, "ordered_size": 8, "suggested_size": 6, "confidence": 0.78, "reviews": 275334}
     monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    monkeypatch.delenv("LLM_BACKEND", raising=False)
     quiet = advise(facts)
     assert quiet.fallback is True
-    assert "saved wording" in quiet.note
+    assert "not connected" in quiet.note
+    assert "saved wording" not in quiet.note
     assert "Change size 8 to 6." in quiet.text
     assert "sk-test-key" not in quiet.text
 
     monkeypatch.setenv("GROQ_API_KEY", "sk-test-key")
+    assert hosted_model_on() is True
 
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.url.host == "api.groq.com"
@@ -527,6 +532,7 @@ def test_the_agent_keeps_the_key_out_and_rejects_invented_numbers(monkeypatch):
     rejected = advise(facts, transport=httpx.MockTransport(invented))
     assert rejected.fallback is True
     assert "Change size 8 to 6." in rejected.text
+    assert "2." not in rejected.text
     assert numbers_match("Change size 8 to 6.", facts)
     assert not numbers_match("Change size 8 to 2.", facts)
     assert not numbers_match("The miss is 9.9.", facts)
@@ -536,31 +542,269 @@ def test_the_agent_keeps_the_key_out_and_rejects_invented_numbers(monkeypatch):
 
     empty = advise(facts, transport=httpx.MockTransport(blank))
     assert empty.fallback is True
-    assert empty.note == "The hosted model is not connected, so this is the saved wording."
+    assert "did not return" in empty.note
+    assert "not connected" not in empty.note
     assert empty.text == quiet.text
-
-    from fit_finder.tour.agent import LONG_QUESTION_NOTE, week_facts
 
     week1 = week_facts(
         1,
         {
-            "profile": {"rows": 120},
+            "profile": {
+                "rows": 120,
+                "users": 30,
+                "items": 24,
+                "fit": {"fit": 80, "small": 25, "large": 15},
+            },
+            "case": {"title": "Rivet dress", "category": "dress", "size_index": 8, "height_in": 65, "price": 128},
             "prediction": {"ordered_size": 8, "recommended_size": 6, "confidence": 0.78},
             "metrics": {"chosen_model": "logistic", "test": {"logistic": {"log_loss": 0.69}}},
             "experiment": {"illustrative_dollars": 4640},
         },
     )
-    assert set(week1) == {"week", "reviews"}
-    assert not numbers_match("Change size 8 to 2.", week1)
+    assert week1["reviews"] == 120
+    assert week1["charts"][0]["counts"] == [80, 25, 15]
+    assert "suggested_size" not in week1
+    assert "illustration_dollars" not in week1
+    encoded = json.dumps(week1)
+    assert "4640" not in encoded
+    assert "0.69" not in encoded
+    assert not numbers_match("There is a 66% chance of a good fit.", week1)
     calls = {"n": 0}
 
     def counting(request: httpx.Request) -> httpx.Response:
         calls["n"] += 1
         return httpx.Response(200, json={"choices": [{"message": {"content": "no"}}]})
 
+    from fit_finder.tour.agent import LONG_QUESTION_NOTE
+
     long = advise(week1, "x" * 501, transport=httpx.MockTransport(counting))
     assert calls["n"] == 0
     assert long.fallback is True
     assert long.note == LONG_QUESTION_NOTE
-    assert "8" not in long.text
     assert "4,640" not in long.text
+    assert "66" not in long.text
+
+
+def test_a_chart_question_uses_the_bars_and_rejects_an_invented_chance(monkeypatch):
+    import json
+
+    import httpx
+
+    from fit_finder.tour.agent import advise, week_facts
+
+    walk = {
+        "profile": {
+            "rows": 120,
+            "users": 30,
+            "items": 24,
+            "fit": {"fit": 80, "small": 25, "large": 15},
+        },
+        "case": {"title": "Rivet dress", "category": "dress", "size_index": 8, "height_in": 65, "price": 128},
+        "prediction": {"ordered_size": 8, "recommended_size": 6, "confidence": 0.66},
+        "experiment": {"illustrative_dollars": 4640},
+    }
+    facts = week_facts(1, walk, revealed=False)
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    monkeypatch.delenv("LLM_BACKEND", raising=False)
+    quiet = advise(facts, "What does the fit chart show?", revealed=False)
+    assert quiet.fallback is True
+    assert "fit 80" in quiet.text
+    assert "small 25" in quiet.text
+    assert "large 15" in quiet.text
+    assert "66" not in quiet.text
+    assert "saved wording" not in quiet.note
+    hidden = advise(facts, "What size should she change to?", revealed=False)
+    assert "behind Show me" in hidden.text
+    assert "to 6" not in hidden.text
+    assert "4,640" not in hidden.text
+
+    monkeypatch.setenv("GROQ_API_KEY", "sk-test-key")
+    seen = {}
+
+    def chart_answer(request: httpx.Request) -> httpx.Response:
+        payload = json.loads(request.read().decode())
+        user = payload["messages"][1]["content"]
+        seen["user"] = user
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {
+                            "content": "The fit bar is 80 reviews. Small is 25 and large is 15. The review total is 120."
+                        }
+                    }
+                ]
+            },
+        )
+
+    live = advise(facts, "What does the fit chart show?", transport=httpx.MockTransport(chart_answer), revealed=False)
+    assert live.fallback is False
+    assert "80" in live.text
+    assert "66" not in live.text
+    assert "80" in seen["user"]
+    assert "Reviews by the word the shopper used" in seen["user"]
+    assert "4640" not in seen["user"]
+    assert "recommended_size" not in seen["user"]
+
+    def invented_chance(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {
+                            "content": (
+                                "The dataset shows that about 2/3 are a fit, "
+                                "so there's probably a 66% chance of a good fit from the model."
+                            )
+                        }
+                    }
+                ]
+            },
+        )
+
+    rejected = advise(
+        facts,
+        "What does the fit chart show?",
+        transport=httpx.MockTransport(invented_chance),
+        revealed=False,
+    )
+    assert rejected.fallback is True
+    assert "66" not in rejected.text
+    assert "2/3" not in rejected.text
+    assert "fit 80" in rejected.text
+    assert "not connected" not in rejected.note
+
+    def size_as_percent(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {"message": {"content": "The page shows size 8, so there is an 8% chance of a good fit."}}
+                ]
+            },
+        )
+
+    disguised = advise(
+        facts,
+        "Will it fit?",
+        transport=httpx.MockTransport(size_as_percent),
+        revealed=False,
+    )
+    assert "8%" not in disguised.text
+    assert "chance" not in disguised.text.lower()
+    assert "fit 80" in disguised.text
+
+    monkeypatch.setenv("LLM_BACKEND", "deterministic")
+    calls = {"n": 0}
+
+    def counting(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        return httpx.Response(200, json={"choices": [{"message": {"content": "no"}}]})
+
+    forced = advise(facts, "What does the fit chart show?", transport=httpx.MockTransport(counting), revealed=False)
+    assert calls["n"] == 0
+    assert forced.fallback is True
+    assert "fit 80" in forced.text
+
+
+def _groq_reply(content: str):
+    import httpx
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"choices": [{"message": {"content": content}}]})
+
+    return httpx.MockTransport(handler)
+
+
+def test_worded_shares_and_invented_dollars_are_not_shown_as_live_answers(monkeypatch):
+    from fit_finder.tour.agent import advise, week_facts
+
+    monkeypatch.setenv("GROQ_API_KEY", "sk-test-key")
+    monkeypatch.delenv("LLM_BACKEND", raising=False)
+    monkeypatch.delenv("GROQ_MODEL", raising=False)
+    facts = week_facts(
+        1,
+        {
+            "profile": {
+                "rows": 120,
+                "users": 30,
+                "items": 24,
+                "fit": {"fit": 80, "small": 25, "large": 15},
+            },
+            "case": {"title": "Rivet dress", "category": "dress", "size_index": 8, "height_in": 65, "price": 128},
+            "prediction": {"recommended_size": 6},
+            "experiment": {"illustrative_dollars": 4640},
+        },
+        revealed=False,
+    )
+    share = advise(
+        facts,
+        "What does the fit chart show?",
+        transport=_groq_reply("About two out of three reviews are a fit."),
+        revealed=False,
+    )
+    assert share.fallback is True
+    assert "two out of three" not in share.text
+    assert "fit 80" in share.text
+
+    illustrated = advise(
+        facts,
+        "How much would I save?",
+        transport=_groq_reply("The illustration is four thousand six hundred forty dollars."),
+        revealed=False,
+    )
+    assert illustrated.fallback is True
+    assert "four thousand" not in illustrated.text
+
+    saved = advise(
+        facts,
+        "How much would I save?",
+        transport=_groq_reply("You would save $128."),
+        revealed=False,
+    )
+    assert saved.fallback is True
+    assert "save" not in saved.text.lower()
+
+    price = advise(
+        facts,
+        "What is the price on the page?",
+        transport=_groq_reply("The dress on the page costs $128."),
+        revealed=False,
+    )
+    assert price.fallback is False
+    assert "128" in price.text
+
+
+def test_a_failed_groq_call_names_the_status_and_a_retired_model_is_replaced(monkeypatch):
+    import httpx
+
+    from fit_finder.tour.agent import DEFAULT_GROQ_MODEL, advise
+
+    monkeypatch.setenv("GROQ_API_KEY", "sk-test-key")
+    monkeypatch.delenv("LLM_BACKEND", raising=False)
+    facts = {"week": 1, "reviews": 120, "charts": [{"title": "Reviews by the word the shopper used", "categories": ["fit", "small", "large"], "counts": [80, 25, 15]}]}
+
+    def missing(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(404, json={"error": {"message": "model_not_found"}})
+
+    failed = advise(facts, "What does the fit chart show?", transport=httpx.MockTransport(missing))
+    assert failed.fallback is True
+    assert "HTTPStatusError 404" in failed.note
+    assert "sk-test-key" not in failed.note
+    assert "did not return" in failed.note
+
+    monkeypatch.setenv("GROQ_MODEL", "llama-3.1-8b-instant")
+    seen = {}
+
+    def capture(request: httpx.Request) -> httpx.Response:
+        import json
+
+        seen["model"] = json.loads(request.read().decode())["model"]
+        return httpx.Response(200, json={"choices": [{"message": {"content": "The fit bar is 80 reviews."}}]})
+
+    live = advise(facts, "What does the fit chart show?", transport=httpx.MockTransport(capture))
+    assert seen["model"] == DEFAULT_GROQ_MODEL == "qwen/qwen3.8-27b"
+    assert live.fallback is False
+    assert "80" in live.text
