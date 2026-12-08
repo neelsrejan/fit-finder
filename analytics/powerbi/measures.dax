@@ -2,29 +2,20 @@
 // Paste into Power BI Desktop after the extracts are loaded.
 // Names match analytics/extracts and analytics/powerbi/DATA_MODEL.md.
 
-Recommendation CTR =
-DIVIDE(
-    CALCULATE(COUNTROWS(fact_event), fact_event[event_type] = "click"),
-    CALCULATE(COUNTROWS(fact_event), fact_event[event_type] = "recommendation_impression")
-)
+Proxy Return Rate =
+AVERAGE(fact_arm[proxy_return_rate])
 
-Return Rate =
-DIVIDE(
-    CALCULATE(COUNTROWS(fact_shopper), fact_shopper[returned] = TRUE()),
-    COUNTROWS(fact_shopper)
-)
+Proxy Return Rate A =
+CALCULATE([Proxy Return Rate], dim_arm[arm] = "A")
 
-Return Rate Recs =
-CALCULATE([Return Rate], dim_arm[arm] = "recs")
+Proxy Return Rate B =
+CALCULATE([Proxy Return Rate], dim_arm[arm] = "B")
 
-Return Rate No Recs =
-CALCULATE([Return Rate], dim_arm[arm] = "no_recs")
+Proxy Return Rate C =
+CALCULATE([Proxy Return Rate], dim_arm[arm] = "C")
 
-Simulated Lift PP =
-[Return Rate No Recs] - [Return Rate Recs]
-
-Illustrative Return Cost =
-SUM(fact_shopper[illustrative_return_cost])
+Design Mock Savings =
+SUM(fact_arm[net_savings])
 
 Fit Accuracy =
 DIVIDE(

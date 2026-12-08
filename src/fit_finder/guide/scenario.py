@@ -116,8 +116,8 @@ def predict_body(case: ShopperCase, size: float) -> dict:
     return body
 
 
-def recommend_body(case: ShopperCase, size: float, recommended_size: float | None) -> dict:
-    target = float(size if recommended_size is None else recommended_size)
+def recommend_body(case: ShopperCase, size: float, target_size: float | None) -> dict:
+    target = float(size if target_size is None else target_size)
     return {
         "category": case.category,
         "size_index": target,

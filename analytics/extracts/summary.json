@@ -1,24 +1,14 @@
 {
-  "simulated": true,
-  "n_shoppers": 8000,
-  "seed": 7,
-  "return_rate_no_recs": 0.32875,
-  "return_rate_recs": 0.27075,
-  "lift_pp": 5.8,
-  "ctr_recs": 0.11775,
-  "illustrative_dollars": 4639.999999999999,
-  "assumed_cost_per_return": 20.0,
-  "sample_size_per_arm_for_2pp": 8518,
-  "alpha": 0.05,
-  "power": 0.8,
-  "assumptions": {
-    "p_order_too_small": 0.18,
-    "p_order_too_large": 0.14,
-    "p_accept_recommendation": 0.35,
-    "p_policy_right_about_direction": 0.6,
-    "p_label_noise": 0.05,
-    "p_click_given_impression": 0.12
-  },
-  "model_score_rows": 4000,
-  "model_scores": "held-out sample from the trained model"
+  "design_mock": true,
+  "banner": "Design mock, not live traffic",
+  "label": "proxy return rate (bad-fit reviews: small or large)",
+  "threshold": 0.5,
+  "n": 39080,
+  "proxy_return_rate_a": 0.28203684749232344,
+  "proxy_return_rate_b": 0.2534288638689867,
+  "proxy_return_rate_c": 0.2702405322415558,
+  "savings_b": 14257.932446264052,
+  "savings_c": 4173.490276356172,
+  "shoppers_per_arm_for_2_points": 7768,
+  "model_score_rows": 4000
 }

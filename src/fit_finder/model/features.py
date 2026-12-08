@@ -118,9 +118,57 @@ def _median_for(item_id: str, category: str, reference: dict) -> float:
     item = reference["items"].get(str(item_id))
     if item and item["median_fit_size"] is not None:
         return float(item["median_fit_size"])
+    return _category_median(category, reference)
+
+
+def _category_median(category: str, reference: dict) -> float:
     if category in reference["category_median_fit_size"]:
         return float(reference["category_median_fit_size"][category])
     return float(reference["global_median_fit_size"])
+
+
+def _median_value(values: list[float]) -> float:
+    return float(pd.Series(values, dtype=float).median())
+
+
+def _without_one(values: list[float], size: float) -> list[float] | None:
+    kept = list(values)
+    for index, value in enumerate(kept):
+        if value == size:
+            del kept[index]
+            return kept
+    return None
+
+
+def leave_one_out_item_median(train: pd.DataFrame, reference: dict) -> pd.Series:
+    """Median fit size for each training row, with that row left out.
+
+    A fit review is inside the item median. Validation and test rows are not
+    in `train`, so they keep the full training median. A training row whose
+    own fit size is the item's only fit size falls back to the category median.
+    """
+    fit_mask = train["fit"].eq("fit") & train["size_index"].notna()
+    lists: dict[str, list[float]] = {}
+    for item_id, size in zip(train.loc[fit_mask, "item_id"].astype(str), train.loc[fit_mask, "size_index"].astype(float)):
+        lists.setdefault(item_id, []).append(float(size))
+    for values in lists.values():
+        values.sort()
+    medians: list[float] = []
+    for item_id, category, fit, size in zip(
+        train["item_id"].astype(str),
+        train["category"].astype(str),
+        train["fit"].astype(str),
+        train["size_index"],
+    ):
+        full = lists.get(item_id, [])
+        if fit == "fit" and pd.notna(size) and full:
+            kept = _without_one(full, float(size))
+            medians.append(_category_median(category, reference) if not kept else _median_value(kept))
+        elif full:
+            medians.append(_median_value(full))
+        else:
+            medians.append(_category_median(category, reference))
+    return pd.Series(medians, index=train.index, dtype=float)
 
 
 def _apply_reference(frame: pd.DataFrame, reference: dict, loo_items: pd.DataFrame | None) -> pd.DataFrame:
@@ -175,6 +223,8 @@ def add_features(
         out["user_n"] = user["user_n"]
         out["user_p_small"] = user["user_p_small"]
         out["user_p_large"] = user["user_p_large"]
+        out["item_median_fit_size"] = leave_one_out_item_median(frame, reference)
+        out["size_vs_item_median"] = out["size_index"] - out["item_median_fit_size"]
         return out
     user_counts = _class_table(train, "user_id")
     out = _apply_reference(frame, reference, None)

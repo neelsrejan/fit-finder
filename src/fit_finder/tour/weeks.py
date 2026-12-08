@@ -50,7 +50,7 @@ WEEKS: tuple[Week, ...] = (
         sections=("Similar items", "Was the model any good", "The size she is holding"),
         gloss=(
             ("Average miss", "How far the chances were from the word the reviewer used. Lower is better."),
-            ("Fit rate", "The share of public reviews that said fit. It is not a return rate."),
+            ("Fit rate", "The share of public reviews that said fit. It is not a proxy return rate (bad-fit reviews: small or large)."),
         ),
     ),
     Week(

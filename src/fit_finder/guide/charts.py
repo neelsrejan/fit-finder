@@ -115,17 +115,17 @@ def experiment_figure(experiment: dict) -> go.Figure:
             marker_color=[SAND, NAVY],
         )
     )
-    fig = _finish(fig, "Simulated return rate by group")
+    fig = _finish(fig, "Proxy return rate (bad-fit reviews: small or large) by group")
     fig.update_xaxes(title=dict(text="Group", font=dict(color=INK, size=16)))
     fig.update_yaxes(
-        title=dict(text="Simulated return rate", font=dict(color=INK, size=16)),
+        title=dict(text="Proxy return rate (bad-fit reviews: small or large)", font=dict(color=INK, size=16)),
         tickformat=".1%",
     )
     return fig
 
 
 def made_up_file_figure(hm: dict) -> go.Figure:
-    """Hit rate on the synthetic purchase file. Not H&M customers."""
+    """Hit rate on the synthetic purchase file. Not store customers."""
     labels = ["Similar-item list", "Purchase-history list"]
     values = [
         float(hm["content"]["hit_rate"]),
@@ -191,12 +191,12 @@ def simulated_table(walk: dict) -> pd.DataFrame:
     hm = walk["hm"]
     rows = [
         {
-            "piece": "Return rate, no recommendations",
+            "piece": "Proxy return rate (bad-fit reviews: small or large), no recommendations",
             "value": f"{experiment['return_rate_no_recs']:.1%}",
             "kind": "simulated",
         },
         {
-            "piece": "Return rate, recommendations",
+            "piece": "Proxy return rate (bad-fit reviews: small or large), recommendations",
             "value": f"{experiment['return_rate_recs']:.1%}",
             "kind": "simulated",
         },
@@ -206,12 +206,12 @@ def simulated_table(walk: dict) -> pd.DataFrame:
             "kind": "simulated",
         },
         {
-            "piece": "H&M content hit rate @3",
+            "piece": "Content list hit rate @3",
             "value": f"{hm['content']['hit_rate']:.4f}",
             "kind": "synthetic fixture",
         },
         {
-            "piece": "H&M item-item hit rate @3",
+            "piece": "Item-item list hit rate @3",
             "value": f"{hm['collaborative_filtering']['hit_rate']:.4f}",
             "kind": "synthetic fixture",
         },

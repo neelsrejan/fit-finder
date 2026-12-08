@@ -1,0 +1,209 @@
+{
+  "features": [
+    "height_in",
+    "weight_lbs",
+    "age",
+    "bust_band",
+    "cup",
+    "size_index",
+    "body_type",
+    "rented_for",
+    "category"
+  ],
+  "by_source": {
+    "renttherunway": {
+      "retailer": "Rent the Runway",
+      "rows": 192544,
+      "missing_share": {
+        "height_in": 0.0035,
+        "weight_lbs": 0.1557,
+        "age": 0.005,
+        "bust_band": 0.0956,
+        "cup": 0.0,
+        "size_index": 0.0,
+        "body_type": 0.0,
+        "rented_for": 0.0,
+        "category": 0.0
+      }
+    },
+    "modcloth": {
+      "retailer": "ModCloth",
+      "rows": 82790,
+      "missing_share": {
+        "height_in": 0.0484,
+        "weight_lbs": 1.0,
+        "age": 1.0,
+        "bust_band": 0.0727,
+        "cup": 0.0,
+        "size_index": 0.0,
+        "body_type": 0.0,
+        "rented_for": 0.0,
+        "category": 0.0
+      }
+    }
+  },
+  "rating_gap": {
+    "retailer": "Rent the Runway",
+    "fit_mean_rating": 9.30846860804958,
+    "bad_fit_mean_rating": 8.48435611389621,
+    "gap": 0.8241124941533702,
+    "fit_n": 141995,
+    "bad_fit_n": 50467
+  },
+  "explorer": {
+    "fit_mix": [
+      {
+        "retailer": "Rent the Runway",
+        "source": "renttherunway",
+        "fit": "small",
+        "reviews": 25779
+      },
+      {
+        "retailer": "Rent the Runway",
+        "source": "renttherunway",
+        "fit": "fit",
+        "reviews": 142058
+      },
+      {
+        "retailer": "Rent the Runway",
+        "source": "renttherunway",
+        "fit": "large",
+        "reviews": 24707
+      },
+      {
+        "retailer": "ModCloth",
+        "source": "modcloth",
+        "fit": "small",
+        "reviews": 12974
+      },
+      {
+        "retailer": "ModCloth",
+        "source": "modcloth",
+        "fit": "fit",
+        "reviews": 56757
+      },
+      {
+        "retailer": "ModCloth",
+        "source": "modcloth",
+        "fit": "large",
+        "reviews": 13059
+      }
+    ],
+    "categories": [
+      {
+        "retailer": "Rent the Runway",
+        "source": "renttherunway",
+        "category": "dress",
+        "reviews": 92884
+      },
+      {
+        "retailer": "Rent the Runway",
+        "source": "renttherunway",
+        "category": "gown",
+        "reviews": 44381
+      },
+      {
+        "retailer": "Rent the Runway",
+        "source": "renttherunway",
+        "category": "sheath",
+        "reviews": 19316
+      },
+      {
+        "retailer": "Rent the Runway",
+        "source": "renttherunway",
+        "category": "shift",
+        "reviews": 5365
+      },
+      {
+        "retailer": "Rent the Runway",
+        "source": "renttherunway",
+        "category": "jumpsuit",
+        "reviews": 5184
+      },
+      {
+        "retailer": "Rent the Runway",
+        "source": "renttherunway",
+        "category": "top",
+        "reviews": 4931
+      },
+      {
+        "retailer": "Rent the Runway",
+        "source": "renttherunway",
+        "category": "maxi",
+        "reviews": 3443
+      },
+      {
+        "retailer": "Rent the Runway",
+        "source": "renttherunway",
+        "category": "romper",
+        "reviews": 3070
+      },
+      {
+        "retailer": "Rent the Runway",
+        "source": "renttherunway",
+        "category": "jacket",
+        "reviews": 2404
+      },
+      {
+        "retailer": "Rent the Runway",
+        "source": "renttherunway",
+        "category": "mini",
+        "reviews": 1751
+      },
+      {
+        "retailer": "Rent the Runway",
+        "source": "renttherunway",
+        "category": "skirt",
+        "reviews": 1531
+      },
+      {
+        "retailer": "Rent the Runway",
+        "source": "renttherunway",
+        "category": "sweater",
+        "reviews": 1149
+      },
+      {
+        "retailer": "ModCloth",
+        "source": "modcloth",
+        "category": "new",
+        "reviews": 21488
+      },
+      {
+        "retailer": "ModCloth",
+        "source": "modcloth",
+        "category": "tops",
+        "reviews": 20364
+      },
+      {
+        "retailer": "ModCloth",
+        "source": "modcloth",
+        "category": "dresses",
+        "reviews": 18650
+      },
+      {
+        "retailer": "ModCloth",
+        "source": "modcloth",
+        "category": "bottoms",
+        "reviews": 15266
+      },
+      {
+        "retailer": "ModCloth",
+        "source": "modcloth",
+        "category": "outerwear",
+        "reviews": 4223
+      },
+      {
+        "retailer": "ModCloth",
+        "source": "modcloth",
+        "category": "sale",
+        "reviews": 2524
+      },
+      {
+        "retailer": "ModCloth",
+        "source": "modcloth",
+        "category": "wedding",
+        "reviews": 275
+      }
+    ]
+  }
+}

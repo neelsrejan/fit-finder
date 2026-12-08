@@ -29,8 +29,6 @@ class SizeResponse(BaseModel):
     confidence: float
     probabilities: dict[str, float]
     ordered_size: float
-    recommended_size: float
-    size_note: str
     model: str
     calibrated: bool
     history: str

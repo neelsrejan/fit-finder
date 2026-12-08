@@ -1,0 +1,49 @@
+{
+  "banner": "Design mock, not live traffic",
+  "label": "proxy return rate (bad-fit reviews: small or large)",
+  "threshold": 0.5,
+  "n": 39080,
+  "arms": {
+    "A": {
+      "proxy_return_rate": 0.28203684749232344,
+      "wilson_low": 0.2775970008581256,
+      "wilson_high": 0.28651954029739574,
+      "bad_fit_unwarned": 11022,
+      "n": 39080,
+      "warning_rate": 0.0,
+      "false_alarm_rate": 0.0
+    },
+    "B": {
+      "proxy_return_rate": 0.2534288638689867,
+      "wilson_low": 0.24914068956866667,
+      "wilson_high": 0.2577655079629845,
+      "bad_fit_unwarned": 9904,
+      "n": 39080,
+      "warning_rate": 0.045087001023541455,
+      "false_alarm_rate": 0.016479017400204708
+    },
+    "C": {
+      "proxy_return_rate": 0.2702405322415558,
+      "wilson_low": 0.2658604025759113,
+      "wilson_high": 0.27466582694221814,
+      "bad_fit_unwarned": 10561,
+      "n": 39080,
+      "warning_rate": 0.023464687819856705,
+      "false_alarm_rate": 0.011668372569089048
+    }
+  },
+  "shoppers_per_arm_for_2_points": 7768,
+  "savings": {
+    "A": 0.0,
+    "B": 14257.932446264052,
+    "C": 4173.490276356172
+  },
+  "assumptions": {
+    "cost_per_return": 20.0,
+    "follow_rate": 0.35,
+    "orders": 100000.0,
+    "average_item_price": 100.0,
+    "lost_sale_share": 0.1
+  },
+  "formula": "savings = orders \u00d7 (proxy rate A \u2212 proxy rate arm) \u00d7 follow rate \u00d7 cost per return \u2212 orders \u00d7 false-alarm share \u00d7 follow rate \u00d7 lost-sale share \u00d7 average item price"
+}

@@ -19,17 +19,12 @@ from fit_finder.api.schemas import (
     EventResponse,
     NoteClose,
     NoteCreate,
-    RecommendItem,
-    RecommendRequest,
-    RecommendResponse,
     SizeRequest,
     SizeResponse,
 )
 from fit_finder.config import PAGES_ORIGIN, load_settings
 from fit_finder.events.log import append_event, read_events
-from fit_finder.hm.adapter import public_hosting_block_reason
 from fit_finder.model.predict import load_bundle, predict_one
-from fit_finder.recommend.rank import rank_items
 from fit_finder.store import HostedStoreError, append_hosted_event, read_hosted_events, review_stats
 from fit_finder.tour.notes import (
     MemoryStore,
@@ -122,8 +117,6 @@ def health() -> dict:
         "catalog_loaded": _state["catalog"] is not None,
         "data_source": provenance.get("source_kind") or profile.get("source_kind") or "ucsd_public_artifact",
         "training_rows": provenance.get("rows") or profile.get("rows"),
-        "hm": "blocked_pending_kaggle_key",
-        "hm_public": "blocked_license_noncommercial_no_redistribution",
         "power_bi_publish": "unavailable_on_free_license",
         "public_api_url_configured": bool(settings.public_api_url),
     }
@@ -174,7 +167,7 @@ def items(
     return {
         "category": category.strip().lower(),
         "items": rows,
-        "note": "fit_rate is the share of public reviews whose label was fit. It is not a return rate.",
+        "note": "fit_rate is the share of public reviews whose label was fit. It is not a proxy return rate (bad-fit reviews: small or large).",
     }
 
 
@@ -185,33 +178,6 @@ def predict_size(body: SizeRequest) -> SizeResponse:
         raise HTTPException(status_code=503, detail="size model file is not loaded")
     result = predict_one(bundle, body.model_dump())
     return SizeResponse(**result)
-
-
-@app.post("/recommend", response_model=RecommendResponse)
-def recommend(body: RecommendRequest) -> RecommendResponse:
-    catalog = _state["catalog"]
-    if catalog is None:
-        raise HTTPException(status_code=503, detail="item catalog is not loaded")
-    ranked = rank_items(
-        catalog,
-        category=body.category,
-        size_index=body.size_index,
-        limit=body.limit,
-        exclude_item_id=body.exclude_item_id,
-        price=body.price,
-        color=body.color,
-    )
-    found = []
-    for row in ranked.to_dict(orient="records"):
-        row["n_reviews"] = int(row["n_reviews"])
-        row["fit_rate"] = float(row["fit_rate"])
-        row["median_fit_size"] = float(row["median_fit_size"])
-        row["score"] = float(row["score"])
-        found.append(RecommendItem(**row))
-    return RecommendResponse(
-        items=found,
-        note="Ranked by historical fit rate and size closeness. Price bands are illustrative. UCSD items have no color.",
-    )
 
 
 @app.post("/events", response_model=EventResponse)
@@ -332,7 +298,6 @@ def close_notes(body: NoteClose) -> dict:
 def limits() -> dict:
     """What this public service will not do, in one response."""
     return {
-        "hm_public": public_hosting_block_reason(),
         "power_bi_publish": (
             "A free Power BI license cannot create a Publish to web embed code, "
             "and Publish to web does not support report-level DAX measures. "

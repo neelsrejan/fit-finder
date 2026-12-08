@@ -117,7 +117,7 @@ def test_visitor_copy_has_no_raw_fields_and_the_banner_matches_the_connection():
     assert "78%" in trust
     supported = size_advice_text(
         displayed_size(
-            shopper,
+            {**shopper, "neighbor_size": 6},
             {"directional_accuracy": 0.4, "most_common_size_directional_accuracy": 0.2},
         )
     )
@@ -461,10 +461,8 @@ def test_passcode_attempts_stop_and_resolve_is_not_a_save():
     assert blocked is False
     assert stayed == 5
     assert "Too many" in message
-    resolve = (ROOT / "app" / "streamlit_app.py").read_text().split("def _resolve", 1)[1].split("def _week_page", 1)[0]
-    assert "tour_writes) + 1" not in resolve
-    page = (ROOT / "app" / "streamlit_app.py").read_text()
-    assert "HttpxTransport" in page
+    notes = (ROOT / "src" / "fit_finder" / "tour" / "notes.py").read_text()
+    assert "tour_writes) + 1" not in notes
 
 
 def test_daily_increment_is_one_transaction_and_connect_has_a_timeout():

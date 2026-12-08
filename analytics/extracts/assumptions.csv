@@ -1,2 +1,6 @@
-parameter,value,unit,note
-assumed_cost_per_return,20.0,USD,Assumption. Not from Rent the Runway or ModCloth.
+parameter,value,note
+cost_per_return,20.0,"assumption/placeholder, not measured"
+follow_rate,0.35,"assumption/placeholder, not measured"
+orders,100000.0,"assumption/placeholder, not measured"
+average_item_price,100.0,"assumption/placeholder, not measured"
+lost_sale_share,0.1,"assumption/placeholder, not measured"

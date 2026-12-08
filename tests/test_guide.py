@@ -241,8 +241,8 @@ def test_charts_use_the_walkthrough_numbers():
     assert "275,334" not in str(frame)
     experiment = json.loads((ROOT / "docs" / "metrics" / "ab_simulated.json").read_text())
     bars = experiment_figure(experiment)
-    assert "Simulated" in bars.layout.title.text
-    assert bars.layout.yaxis.title.text == "Simulated return rate"
+    assert "Proxy return rate (bad-fit reviews: small or large)" in bars.layout.title.text
+    assert bars.layout.yaxis.title.text == "Proxy return rate (bad-fit reviews: small or large)"
     assert bars.layout.xaxis.title.text == "Group"
     assert "by group" in bars.layout.title.text
     assert list(bars.data[0].x) == ["No-suggestion group", "Suggestion group"]
@@ -264,31 +264,25 @@ def test_hosted_shell_matches_the_invalid_agent_theme_and_has_no_secret():
     blob = theme + requirements + example + wrapper + app
     assert _scheme() not in blob
     assert "kaggle_key=" not in blob.lower()
-    weeks = (ROOT / "src" / "fit_finder" / "tour" / "weeks.py").read_text()
-    assert "Week {int(week)} of {int(total)}" in (ROOT / "src" / "fit_finder" / "tour" / "chrome.py").read_text()
-    assert "Show me the reviews" not in weeks
     assert "did not answer in time" not in app
-    assert "saved public reviews" not in app
-    assert "SAVED_NOTICE" not in app
     assert "st.sidebar" not in app
     assert "st.radio" not in app
     assert "st.expander" not in app
-    assert "Next" in app
-    assert 'key="resolve"' in app
     assert ' "app" / "streamlit_app.py"' in wrapper
     readme = (ROOT / "README.md").read_text()
     assert "streamlit run streamlit_app.py" in readme
     for title in (
-        "The question",
-        "The reviews",
-        "Similar items",
-        "Was the model any good",
-        "The size she is holding",
-        "What is simulated",
-        "The recommendation",
-        "Notes from this visit",
+        "Data quality",
+        "Data explorer",
+        "Models",
+        "Confusion matrix",
+        "Feature importance",
+        "Assumptions",
+        "A/B/C design mock",
+        "Recommendation",
+        "Scope change (Dec 2026)",
     ):
-        assert title in readme
+        assert title in readme or title in app
     audit = (ROOT / "docs" / "UI_AUDIT.md").read_text()
     assert "https://neelsrejan.github.io/fit-finder/demo/" in audit
     assert "Swagger" in audit
@@ -312,150 +306,24 @@ def test_week_one_public_reviews_have_no_saved_copy_notice(monkeypatch):
     app.run()
     assert not app.exception, app.exception
     text = _visible(app)
-    assert "Week 1 of 3" in text
-    assert "saved copy" not in text.lower()
-    assert "275,334 public reviews" not in text
+    assert "Should we use shopper fit ratings to cut returns?" in text
+    assert "Design mock, not live traffic" in text
+    assert "proxy return rate (bad-fit reviews: small or large)" in text.lower()
 
 
-def test_streamlit_app_walks_three_weeks(monkeypatch):
+def test_the_page_does_not_call_a_size(monkeypatch):
     pytest.importorskip("streamlit")
-    from datetime import datetime, timezone
-
     from streamlit.testing.v1 import AppTest
 
-    from fit_finder.tour.notes import HttpNotes, MemoryStore, NoteLog, resolve_session, save_note
-
-    memory = MemoryStore()
-
-    def _save(self, session_id, week, body):
-        del self
-        return save_note(
-            memory,
-            session_id=session_id,
-            week=week,
-            body=body,
-            owner=False,
-            session_writes=memory.count_session(session_id),
-            now=datetime.now(timezone.utc),
-        )
-
-    def _resolve(self, session_id):
-        del self
-        return resolve_session(
-            memory,
-            session_id=session_id,
-            owner=False,
-            session_writes=memory.count_session(session_id),
-            now=datetime.now(timezone.utc),
-        )
-
-    def _log(self, session_id):
-        del self
-        rows = tuple(
-            {"week": note.week, "body": note.body, "closed": note.closed_at is not None}
-            for note in memory.list_session(session_id)
-        )
-        return NoteLog(True, "", rows)
-
-    monkeypatch.setattr(HttpNotes, "save", _save)
-    monkeypatch.setattr(HttpNotes, "resolve", _resolve)
-    monkeypatch.setattr(HttpNotes, "log", _log)
-    monkeypatch.setenv("FIT_FINDER_GUIDE_BACKEND", "synthetic")
-    monkeypatch.delenv("FIT_FINDER_DATABASE_URL", raising=False)
-    monkeypatch.delenv("FIT_FINDER_OWNER_PASSCODE", raising=False)
-    app = AppTest.from_file(str(ROOT / "app" / "streamlit_app.py"), default_timeout=90)
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    app = AppTest.from_file(str(ROOT / "app" / "streamlit_app.py"), default_timeout=120)
     app.run()
     assert not app.exception, app.exception
     text = _visible(app)
-    assert "Week 1 of 3" in text
-    assert "Show me the reviews" not in text
-    assert "On this page" not in text
-    assert "st.sidebar" not in (ROOT / "app" / "streamlit_app.py").read_text()
-    assert "Owner" not in text
-    assert not list(app.radio)
-    assert "Change size" not in text
-    assert "Ask the agent" in text
-    assert "numbers above" not in text
-    assert "saved wording" not in text.lower()
-    assert "This week's finding" not in text
-    assert "Save this week's note" not in text
-    assert "practice set" in text.lower()
-    _click(app, "Show me").run()
-    assert not app.exception, app.exception
-    shown = _visible(app)
-    assert "practice set" in shown.lower()
-    assert "275,334" not in shown
-    assert "Neon" not in shown
-    assert "saving a note" not in shown.lower()
-    assert "through the API" not in shown
-    assert "ReadTimeout" not in shown
-    assert "This week's finding" in shown
-    assert "Ask the agent" in shown
-    assert "saved wording" not in shown.lower()
-    assert "66%" not in shown
-    assert "Reviews by the word the shopper used" in shown
-    _click(app, "Next").run()
-    assert not app.exception, app.exception
-    second = _visible(app)
-    assert "Week 2 of 3" in second
-    assert "Similar items" in second
-    assert "Was the model any good" in second
-    assert "The size she is holding" in second
-    assert "logistic regression" in second
-    assert "majority-class" in second
-    assert "LightGBM" in second
-    assert "0.69" in second
-    assert "0.79" in second
-    assert "0.70" in second
-    assert "Change size" not in second
-    _click(app, "Show me").run()
-    assert "This week's finding" in _visible(app)
-    _click(app, "Next").run()
-    assert not app.exception, app.exception
-    third = _visible(app)
-    assert "Week 3 of 3" in third
-    assert "What is simulated" in third
-    assert "Simulated." in third
-    assert "32.9%" in third
-    assert "27.1%" in third
-    assert "Illustrative." in third
-    assert "Made-up file" in third
-    assert "8,000" in third
-    assert "$4,640" in third
-    assert "Notes from this visit" in third
-    assert "No notes saved this visit." in third
-    assert "Change size" not in third
-    _click(app, "Show me").run()
-    assert not app.exception, app.exception
-    _click(app, "Save this week's note").run()
-    assert not app.exception, app.exception
-    saved = _visible(app)
-    assert "Saved note" in saved
-    assert "32.9% versus 27.1%" in saved
-    assert "Open" in saved
-    _click(app, "Resolve").run()
-    assert not app.exception, app.exception
-    resolved = _visible(app)
-    assert "Closed 1" in resolved
-    assert "Closed)" in resolved
-    assert "Saving isn't turned on" not in resolved
-    _click(app, "Back").run()
-    assert not app.exception, app.exception
-    backed = _visible(app)
-    assert "Week 2 of 3" in backed
-    assert "This week's finding" in backed
-    next_button = next(button for button in app.button if button.label == "Next")
-    assert next_button.disabled is False
-    _click(app, "Next").run()
-    _click(app, "Show me").run()
-    _click(app, "Finish").run()
-    assert not app.exception, app.exception
-    finished = _visible(app)
-    assert "You finished the three weeks" in finished
-    assert "Saving isn't turned on" not in finished
-    assert "nudge to check" not in finished
-    assert "$4,640" in finished
-    assert _scheme() not in finished
+    assert "size 8" not in text.lower()
+    assert "Keep size" not in text
+    assert "assumption/placeholder, not measured" in text
+
 
 
 def test_api_attempt_stops_when_the_budget_is_spent():
@@ -517,7 +385,7 @@ def test_a_late_timeout_uses_the_saved_copy():
     assert walk["backend"] == "public_artifact"
     assert walk["waking"] is True
     assert walk["prediction"]["ordered_size"] == 8
-    assert walk["prediction"]["recommended_size"] == 6
+    assert "recommended_size" not in walk["prediction"]
     assert "Live Neon" not in walk["banner"]
 
 

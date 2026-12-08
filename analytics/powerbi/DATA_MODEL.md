@@ -18,45 +18,36 @@ The report has two grains. Do not plot them on the same visual as if they were o
 
 There is no user id, no measurement, and no date. It is not a time series. The relationship to `dim_category` is many-to-one on `category`.
 
-## Simulated shoppers
+## Design mock arms
 
-`fact_shopper` is one simulated shopper from `src/fit_finder/events/ab.py`.
+`fact_arm` is one row per warning group from the held-out replay. It is not live traffic.
 
 | Column | Meaning |
 |---|---|
-| shopper_id | row number in the simulation |
-| category | joins to dim_category |
-| arm | recs or no_recs, joins to dim_arm |
-| event_date | a spread across March 2024 so the date table has rows. The date is not an observed session time |
-| returned | simulated return |
-| clicked | simulated click on a recommendation. Control rows are false |
-| simulated | always true |
-| illustrative_return_cost | returned, times the assumed unit cost |
-
-`fact_event` is the same simulation exploded into impression, recommendation_impression, and click rows. CTR uses this fact, not the shopper fact, so an impression and a click are different events.
+| arm | A, B, or C. Joins to dim_arm |
+| proxy_return_rate | proxy return rate (bad-fit reviews: small or large) |
+| wilson_low, wilson_high | Wilson 95% interval |
+| warning_rate | share of test rows warned |
+| false_alarm_rate | share of test rows that fit and were warned |
+| net_savings | dollars at the assumption knobs |
+| design_mock | always true |
+| label | the proxy return rate (bad-fit reviews: small or large) label |
 
 ## Dimensions
 
-- `dim_date` on `event_date`
 - `dim_category` on `category`
 - `dim_arm` on `arm`
-- `assumptions` is a one-row parameter table. It does not need a relationship. The dollar measure reads `assumed_cost_per_return` from it.
+- `assumptions` is a parameter table. It does not need a relationship. Every row is labeled assumption/placeholder, not measured.
 
 ## Relationships to create
 
-- fact_shopper[event_date] to dim_date[event_date], many to one, single direction
-- fact_shopper[category] to dim_category[category]
-- fact_shopper[arm] to dim_arm[arm]
-- fact_event[event_date] to dim_date[event_date]
-- fact_event[category] to dim_category[category]
-- fact_event[arm] to dim_arm[arm]
+- fact_arm[arm] to dim_arm[arm], many to one, single direction
 - fact_model_score[category] to dim_category[category]
 
-Do not relate fact_model_score to fact_shopper. They are not the same shoppers. One is a held-out review score. The other is a simulated person.
+Do not relate fact_model_score to fact_arm. One is a held-out review score. The other is a design-mock summary.
 
 ## What each visual is allowed to say
 
 - Fit class predicted versus actual: fact_model_score only. Title it as held-out fit feedback.
-- Return rate by arm: fact_shopper only. Title it as simulated.
-- CTR: fact_event only. Title it as simulated.
-- Illustrative dollars: fact_shopper[illustrative_return_cost], and the subtitle names the assumed unit cost.
+- Proxy return rate (bad-fit reviews: small or large) by arm: fact_arm only. Title it "Design mock, not live traffic".
+- Dollars: fact_arm[net_savings], and the subtitle names the assumption knobs.

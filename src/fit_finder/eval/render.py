@@ -1,13 +1,15 @@
 """Write the model card, the eval report, and the resume bullets from JSON.
 
 The prose around the numbers is fixed. The numbers are formatted from
-`docs/metrics/*.json`, which the training and simulation scripts write.
+`docs/metrics/*.json`, which the training script writes.
 """
 
 from __future__ import annotations
 
 import json
 from pathlib import Path
+
+from fit_finder.events.replay import PROXY_LABEL
 
 
 def _load(path: Path) -> dict:
@@ -18,14 +20,15 @@ def _fmt(value: float, digits: int = 3) -> str:
     return f"{value:.{digits}f}"
 
 
-def render_model_card(metrics: dict) -> str:
+def render_model_card(metrics: dict, confusion: dict, importance: dict) -> str:
     chosen = metrics["chosen_model"]
     test = metrics["test"]
     lines = [
         "# Model card",
         "",
-        "The size model predicts the fit feedback a reviewer left: small, fit, or large.",
-        "It does not predict a return. The datasets do not have a return flag.",
+        "The model predicts the fit feedback a reviewer left: small, fit, or large.",
+        "It does not predict a return. A bad-fit review (small or large) is only a",
+        f"{PROXY_LABEL}.",
         "",
         f"Chosen model: **{chosen}**.",
         f"Selection rule: {metrics['selection_rule']}.",
@@ -47,15 +50,16 @@ def render_model_card(metrics: dict) -> str:
             f"| {name} | {_fmt(row['log_loss'], 4)} | {_fmt(row['accuracy'], 4)} | "
             f"{_fmt(row['macro_f1'], 4)} | {_fmt(row['ece'], 4)} |"
         )
+    majority = confusion["models"]["majority"]["per_class"]
+    top = importance["top"][0]
     lines += [
         "",
-        "Directional size suggestion on the test rows, using the chosen model.",
-        "A correct suggestion stays put when the review said fit, moves up when the review said small, and moves down when the review said large.",
+        f"Each confusion matrix totals {confusion['models'][chosen]['n']} test rows.",
+        f"The majority baseline's small recall is {majority['small']['recall']:.0f} "
+        f"and its large recall is {majority['large']['recall']:.0f}, because it predicts the common class.",
         "",
-        f"- Chosen model directional accuracy: {_fmt(metrics['directional_accuracy'], 4)}",
-        f"- Most-common-fit-size baseline directional accuracy: {_fmt(metrics['most_common_size_directional_accuracy'], 4)}",
-        "",
-        "The neighbor-size search lost to that simpler rule on this test split. The class model is still the one selected for the fit label and the confidence. The search is what `/predict-size` returns as `recommended_size`, and this card is where that loss is recorded. Rent the Runway and ModCloth do not share a size scale, which is one reason a two-step nudge in `size_index` is a weak policy.",
+        f"Permutation importance (increase in log loss) for {importance['model']} "
+        f"puts {top['feature']} first, at {_fmt(top['log_loss_increase'], 4)}.",
         "",
         "Per-category accuracy for the chosen model, largest test categories first.",
         "",
@@ -70,20 +74,24 @@ def render_model_card(metrics: dict) -> str:
         "The majority baseline is not calibrated further. Its probabilities are the training class mix.",
         "",
         "Features are measurements, the ordered size, category, and history rates computed from training rows only.",
+        "The training-time item median fit size leaves the current row out, the same way the user and item rates do.",
         "Review text, reviewer name, length, and quality are not inputs.",
         "",
     ]
     return "\n".join(lines)
 
 
-def render_eval_report(metrics: dict, recommender: dict, ab: dict, hm: dict) -> str:
+def render_eval_report(metrics: dict, replay_summary: dict, quality: dict) -> str:
     chosen = metrics["chosen_model"]
     test = metrics["test"][chosen]
+    arms = replay_summary["arms"]
+    gap = quality["rating_gap"]
     lines = [
         "# Eval report",
         "",
-        "Two kinds of numbers live here. Held-out fit metrics come from the public UCSD reviews.",
-        "The shopper experiment and the H&M comparison do not.",
+        "Held-out fit metrics come from the public UCSD reviews.",
+        f"The warning readout is a design mock on those same test rows. It is not live traffic.",
+        f"Rates in that mock are the {PROXY_LABEL}.",
         "",
         "## Held-out fit model",
         "",
@@ -92,55 +100,53 @@ def render_eval_report(metrics: dict, recommender: dict, ab: dict, hm: dict) -> 
         f"ECE {_fmt(test['ece'], 4)}.",
         f"Majority baseline test log loss {_fmt(metrics['test']['majority']['log_loss'], 4)} "
         f"and accuracy {_fmt(metrics['test']['majority']['accuracy'], 4)}.",
-        f"Directional accuracy {_fmt(metrics['directional_accuracy'], 4)} versus "
-        f"{_fmt(metrics['most_common_size_directional_accuracy'], 4)} for the most-common-fit-size rule.",
         "",
-        "## Content ranker",
+        "## Design mock",
         "",
-        f"Hit rate @{recommender['k']} {_fmt(recommender['hit_rate'], 4)} and MRR {_fmt(recommender['mrr'], 4)} "
-        f"on {recommender['n']} held-out fit reviews.",
-        recommender["label"] + ".",
+        "Design mock, not live traffic.",
         "",
-        "## Simulated A/B",
+        f"Threshold: {_fmt(replay_summary['threshold'], 2)}.",
+    ]
+    for name in ("A", "B", "C"):
+        arm = arms[name]
+        lines.append(
+            f"Group {name} {PROXY_LABEL}: {_fmt(arm['proxy_return_rate'], 4)} "
+            f"(Wilson 95% {_fmt(arm['wilson_low'], 4)} to {_fmt(arm['wilson_high'], 4)})."
+        )
+    lines += [
+        f"Group B net savings at the default assumptions: {_fmt(replay_summary['savings']['B'], 2)}.",
+        f"Group C net savings at the default assumptions: {_fmt(replay_summary['savings']['C'], 2)}.",
+        f"Shoppers per arm to detect 2 points: {replay_summary['shoppers_per_arm_for_2_points']}.",
+        replay_summary["formula"],
         "",
-        "SIMULATED. Not store traffic.",
+        "## Satisfaction",
         "",
-        f"Return rate, no recommendations: {_fmt(ab['return_rate_no_recs'], 4)}.",
-        f"Return rate, recommendations: {_fmt(ab['return_rate_recs'], 4)}.",
-        f"Lift: {_fmt(ab['lift_pp'], 2)} percentage points.",
-        f"Recommendation CTR: {_fmt(ab['ctr_recs'], 4)}.",
-        f"Illustrative dollars, at ${ab['assumed_cost_per_return']:.0f} assumed per return: {_fmt(ab['illustrative_dollars'], 2)}.",
-        f"Sample size per arm to detect a 2 point drop from the control rate, 80% power, alpha 0.05: {ab['sample_size_per_arm_for_2pp']}.",
-        "",
-        "## H&M comparison",
-        "",
-        hm["blocked"],
-        "",
-        f"Synthetic content hit rate @{hm['content']['k']}: {_fmt(hm['content']['hit_rate'], 4)}.",
-        f"Synthetic item-item CF hit rate @{hm['collaborative_filtering']['k']}: {_fmt(hm['collaborative_filtering']['hit_rate'], 4)}.",
-        hm["note"],
+        "Satisfaction uses only the Rent the Runway rating gap between fit and bad-fit reviews.",
+        f"Fit mean {_fmt(gap['fit_mean_rating'], 3)}, bad-fit mean {_fmt(gap['bad_fit_mean_rating'], 3)}, "
+        f"gap {_fmt(gap['gap'], 3)}.",
         "",
     ]
     return "\n".join(lines)
 
 
-def render_resume(metrics: dict, ab: dict) -> str:
+def render_resume(metrics: dict, replay_summary: dict) -> str:
     chosen = metrics["chosen_model"]
     test = metrics["test"][chosen]
     majority = metrics["test"]["majority"]
     n = sum(metrics["split_counts"].values())
+    arms = replay_summary["arms"]
     return "\n".join(
         [
             "# Resume bullets",
             "",
             "Plain wording for a product, program, or analytics resume. These describe a public portfolio prototype. They do not describe a launched product or real shoppers.",
             "",
-            f"- Built a size-and-fit prototype on the public UCSD Rent the Runway and ModCloth fit reviews ({n:,} reviews in the train, validation, and test splits). Compared a most-common-class baseline, logistic regression, and LightGBM, and calibrated the learned models on a validation split. On the held-out test split the chosen model ({chosen}) had log loss {_fmt(test['log_loss'], 3)} and accuracy {_fmt(test['accuracy'], 3)}, against a baseline log loss of {_fmt(majority['log_loss'], 3)} and accuracy of {_fmt(majority['accuracy'], 3)}. A neighbor-size search on that model did not beat recommending the most common fit size in the category. That loss is in the model card.",
-            "- Shipped the model behind a local FastAPI service (`/predict-size`, `/recommend`, `/events`) and a Manifest V3 Chrome extension that reads a bundled demo store page. The extension is not pointed at retailer sites.",
-            f"- Designed a simulated shopper experiment (recommendations versus none) with a written data-generating process, a two-proportion sample-size calculation, and a Power BI star schema. The simulated return rates were {_fmt(ab['return_rate_no_recs'], 3)} without recommendations and {_fmt(ab['return_rate_recs'], 3)} with recommendations. Dollar figures use an assumed cost per return, not a figure from the datasets.",
-            "- Wrote the Power BI data model, DAX measures, and a build guide. The .pbix file is built on a Windows laptop. Publish-to-web is waiting on a free Microsoft account. The H&M purchase-history comparison is implemented against synthetic fixtures and is waiting on a Kaggle API key.",
+            f"- Built a fit-feedback model on the public UCSD Rent the Runway and ModCloth reviews ({n:,} reviews in the train, validation, and test splits). Compared a majority baseline, a calibrated logistic regression, and a calibrated LightGBM. On the held-out test split the chosen model ({chosen}) had log loss {_fmt(test['log_loss'], 3)} and accuracy {_fmt(test['accuracy'], 3)}, against a baseline log loss of {_fmt(majority['log_loss'], 3)} and accuracy of {_fmt(majority['accuracy'], 3)}.",
+            f"- Replayed the {replay_summary['n']:,} held-out reviews as a three-arm design mock. Group A sends no warning. Group B warns from the logistic model and group C from LightGBM when P(small)+P(large) is at least {_fmt(replay_summary['threshold'], 2)}. The {PROXY_LABEL} was {_fmt(arms['A']['proxy_return_rate'], 3)} with no warning, {_fmt(arms['B']['proxy_return_rate'], 3)} for logistic warnings, and {_fmt(arms['C']['proxy_return_rate'], 3)} for LightGBM warnings. Dollar figures use assumed knobs, not a cost from the datasets.",
+            "- Shipped the model behind a local FastAPI service and a one-page Streamlit readout. The page states the question, the data-quality gaps, the models, the confusion matrices, permutation importance, the assumptions, and the design mock.",
+            "- Wrote the Power BI extracts from the held-out scores and the design-mock arms. A free license cannot publish the report, so the public artifact is the CSV extracts.",
             "",
-            "Do not shorten these into a claim that the prototype served customers, cut returns in production, or used advanced SQL. The SQL in this project is the star-schema grain, not a warehouse job.",
+            "Do not shorten these into a claim that the prototype served customers or cut returns in production.",
             "",
         ]
     )
@@ -148,10 +154,11 @@ def render_resume(metrics: dict, ab: dict) -> str:
 
 def write_all(metrics_dir: Path, docs_dir: Path) -> None:
     metrics = _load(metrics_dir / "size_model.json")
-    recommender = _load(metrics_dir / "recommender.json")
-    ab = _load(metrics_dir / "ab_simulated.json")
-    hm = _load(metrics_dir / "hm_synthetic.json")
+    confusion = _load(metrics_dir / "confusion.json")
+    importance = _load(metrics_dir / "importance.json")
+    replay_summary = _load(metrics_dir / "replay.json")
+    quality = _load(metrics_dir / "data_quality.json")
     docs_dir.mkdir(parents=True, exist_ok=True)
-    (docs_dir / "MODEL_CARD.md").write_text(render_model_card(metrics))
-    (docs_dir / "EVAL_REPORT.md").write_text(render_eval_report(metrics, recommender, ab, hm))
-    (docs_dir / "RESUME_BULLETS.md").write_text(render_resume(metrics, ab))
+    (docs_dir / "MODEL_CARD.md").write_text(render_model_card(metrics, confusion, importance))
+    (docs_dir / "EVAL_REPORT.md").write_text(render_eval_report(metrics, replay_summary, quality))
+    (docs_dir / "RESUME_BULLETS.md").write_text(render_resume(metrics, replay_summary))
