@@ -91,22 +91,18 @@ def week_facts(week: int, walk: dict[str, Any] | None, *, revealed: bool = False
 
     Week 1 gets the shopper card and the review chart that are already on the page.
     The size call, the miss, and the illustration dollars stay out of week 1.
-    Later weeks get only that week's charts. The size recommendation waits for Show me.
+    Later weeks get only that week's charts, using the same rounded figures the page prints.
     """
+    del revealed
     walk = walk or {}
     profile = walk.get("profile") or {}
-    prediction = walk.get("prediction") or {}
-    metrics = walk.get("metrics") or {}
-    experiment = walk.get("experiment") or {}
     if int(week) <= 1:
         facts: dict[str, Any] = {"week": 1, "reviews": profile.get("rows")}
         facts.update(_week_one_context(profile, walk.get("case") or {}))
         return facts
     if int(week) == 2:
-        return _week_two_context(prediction, walk.get("request") or {}, revealed=revealed)
-    if int(week) == 3:
-        return _week_three_context(walk.get("recommendations") or [], metrics, prediction, revealed=revealed)
-    return _week_four_context(experiment, prediction, revealed=revealed)
+        return _week_two_context(walk)
+    return _week_three_context(walk)
 
 
 def advise(
@@ -253,79 +249,134 @@ def _bar_chart(title: str, names: list[str], percents: list[int]) -> dict[str, A
     }
 
 
-def _week_two_context(prediction: dict[str, Any], request: dict[str, Any], *, revealed: bool) -> dict[str, Any]:
-    names = ["small", "fit", "large"]
-    probs = prediction.get("probabilities") or {}
-    percents = [_percent_points(float(probs.get(name) or 0)) for name in names]
+def _week_two_context(walk: dict[str, Any]) -> dict[str, Any]:
+    from fit_finder.tour.plain import displayed_approaches, displayed_size
+
+    prediction = walk.get("prediction") or {}
+    metrics = walk.get("metrics") or {}
+    decision = displayed_size(prediction or None, metrics)
+    approaches = displayed_approaches(metrics)
+    rows = list(walk.get("recommendations") or [])[:5]
     facts: dict[str, Any] = {
         "week": 2,
-        "ordered_size": prediction.get("ordered_size") or request.get("size_index"),
-        "height_in": request.get("height_in"),
-        "charts": [_bar_chart("Chance of each word", names, percents)],
-    }
-    if revealed:
-        facts["suggested_size"] = prediction.get("recommended_size")
-    return facts
-
-
-def _week_three_context(
-    recommendations: list[dict],
-    metrics: dict[str, Any],
-    prediction: dict[str, Any],
-    *,
-    revealed: bool,
-) -> dict[str, Any]:
-    rows = list(recommendations)[:5]
-    names = [f"Item {index}" for index in range(1, len(rows) + 1)]
-    counts = [int(row.get("n_reviews") or 0) for row in rows]
-    labels = ["Most common word", "Simple score", "Many small rules"]
-    keys = ("majority", "logistic", "lightgbm")
-    test = metrics.get("test") or {}
-    misses = [round(float((test.get(key) or {}).get("log_loss") or 0), 2) for key in keys]
-    correct = [_percent_points(float((test.get(key) or {}).get("accuracy") or 0)) for key in keys]
-    facts: dict[str, Any] = {
-        "week": 3,
+        "approaches": approaches,
         "charts": [
             {
                 "title": "How many reviews each similar item has",
-                "categories": names,
-                "counts": counts,
+                "categories": [f"Item {index}" for index in range(1, len(rows) + 1)],
+                "counts": [int(row.get("n_reviews") or 0) for row in rows],
             },
-            _bar_chart("Called correctly", labels, correct),
+            {
+                "title": "Average miss, lower is better",
+                "categories": [row["name"] for row in approaches],
+                "counts": [row["average_miss"] for row in approaches],
+            },
         ],
-        "miss": dict(zip(labels, misses)),
     }
-    if revealed:
-        facts["ordered_size"] = prediction.get("ordered_size")
-        facts["suggested_size"] = prediction.get("recommended_size")
+    if decision.get("known"):
+        for key, value in decision.items():
+            if value is not None:
+                facts[key] = value
+        if decision.get("show_change"):
+            facts["suggested_size"] = decision.get("neighbor_size")
     return facts
 
 
-def _week_four_context(experiment: dict[str, Any], prediction: dict[str, Any], *, revealed: bool) -> dict[str, Any]:
-    names = ["No-suggestion group", "Suggestion group"]
-    percents = [
-        _percent_points(float(experiment.get("return_rate_no_recs") or 0)),
-        _percent_points(float(experiment.get("return_rate_recs") or 0)),
-    ]
+def _week_three_context(walk: dict[str, Any]) -> dict[str, Any]:
+    from fit_finder.tour.plain import displayed_simulation, displayed_size
+
+    experiment = walk.get("experiment") or {}
+    hm = walk.get("hm") or {}
+    shown = displayed_simulation(experiment, hm)
+    decision = displayed_size(walk.get("prediction") or None, walk.get("metrics") or {})
     facts: dict[str, Any] = {
-        "week": 4,
-        "shoppers": experiment.get("n_shoppers"),
-        "dollars": experiment.get("illustrative_dollars"),
-        "charts": [_bar_chart("Simulated return rate by group", names, percents)],
+        "week": 3,
+        "shoppers": shown["shoppers"],
+        "no_suggestion_percent": shown["no_suggestion_percent"],
+        "suggestion_percent": shown["suggestion_percent"],
+        "dollars": shown["dollars"],
+        "cost_per_return": shown["cost_per_return"],
+        "similar_list_percent": shown["similar_list_percent"],
+        "history_list_percent": shown["history_list_percent"],
+        "charts": [
+            {
+                "title": "Simulated return rate by group",
+                "kind": "Simulated",
+                "categories": ["No-suggestion group", "Suggestion group"],
+                "counts": [shown["no_suggestion_percent"], shown["suggestion_percent"]],
+            },
+            {
+                "title": "Made-up purchase file",
+                "kind": "Made-up file",
+                "categories": ["Similar-item list", "Purchase-history list"],
+                "counts": [shown["similar_list_percent"], shown["history_list_percent"]],
+            },
+        ],
     }
-    if revealed:
-        facts["ordered_size"] = prediction.get("ordered_size")
-        facts["suggested_size"] = prediction.get("recommended_size")
+    if decision.get("known"):
+        for key, value in decision.items():
+            if value is not None:
+                facts[key] = value
+        if decision.get("show_change"):
+            facts["suggested_size"] = decision.get("neighbor_size")
     return facts
 
 
 def _grounded(facts: dict[str, Any], question: str, *, revealed: bool) -> str:
     """A reply that quotes the chart and does not invent a probability."""
-    hidden = (not revealed) and any(phrase in question.lower() for phrase in _HIDDEN_ASK)
-    body = _claim_sentence(facts, question) or _chart_sentence(facts) or _later_week_line(facts)
+    week = int(facts.get("week") or 1)
+    hidden = week <= 1 and (not revealed) and any(phrase in question.lower() for phrase in _HIDDEN_ASK)
+    if week <= 1:
+        body = _claim_sentence(facts, question) or _chart_sentence(facts) or _later_week_line(facts)
+    else:
+        body = _later_week_answer(facts, question)
     if hidden:
         return f"{BEHIND_SHOW_ME} {body}".strip()
     return body
+
+
+def _later_week_answer(facts: dict[str, Any], question: str) -> str:
+    from fit_finder.tour.plain import size_advice_text
+
+    if int(facts.get("week") or 1) >= 3:
+        return _simulation_answer(facts, question)
+    advice = size_advice_text(facts) if facts.get("known") else "The size she is holding is not on this page."
+    approaches = facts.get("approaches") or []
+    bits = [
+        (
+            f"{row['name']} is {row['algorithm']}. "
+            f"Average miss {row['average_miss']}. Called correctly {row['called_correctly']}%."
+        )
+        for row in approaches
+    ]
+    picked = next((row["name"] for row in approaches if row.get("picked")), "")
+    picked_bit = f" {picked} is the one this page uses." if picked else ""
+    scores = " ".join(bits)
+    return f"{scores}{picked_bit} {advice}".strip()
+
+
+def _simulation_answer(facts: dict[str, Any], question: str) -> str:
+    from fit_finder.tour.plain import size_advice_text
+
+    lowered = question.lower()
+    claim = "suggestion" in lowered or "best" in lowered or "model" in lowered
+    opening = "No. The suggestion group is a simulated arm, not the fit model's test score. " if claim else ""
+    dollars = facts.get("dollars")
+    money = f"${int(dollars):,}" if isinstance(dollars, (int, float)) and not isinstance(dollars, bool) else ""
+    shoppers = facts.get("shoppers")
+    shopper_bit = f"{int(shoppers):,} made-up shoppers" if isinstance(shoppers, int) else "made-up shoppers"
+    size = ""
+    if facts.get("known") or facts.get("ordered_size") is not None:
+        size = " " + size_advice_text(facts)
+    return (
+        f"{opening}"
+        f"The simulated return rate is {facts.get('no_suggestion_percent')}% for the no-suggestion group "
+        f"and {facts.get('suggestion_percent')}% for the suggestion group, on {shopper_bit}. "
+        f"The illustrative dollars for that gap are {money}. That is not store revenue. "
+        f"The made-up purchase file, not H&M customers, shows {facts.get('similar_list_percent')}% "
+        f"for the similar-item list and {facts.get('history_list_percent')}% for the purchase-history list."
+        f"{size}"
+    )
 
 
 def _claim_sentence(facts: dict[str, Any], question: str) -> str:
@@ -444,7 +495,7 @@ def _repair(text: str, facts: dict[str, Any]) -> tuple[str | None, str]:
         if not numbers_match(piece, facts) or _invented_chance(piece, facts):
             dropped_number = True
             continue
-        if facts.get("suggested_size") is None and _leaks_size_call(piece):
+        if _leaks_size_call(piece, facts):
             dropped_number = True
             continue
         kept.append(piece)
@@ -530,9 +581,30 @@ def _invented_chance(sentence: str, facts: dict[str, Any]) -> bool:
     return _invented_money(sentence, facts)
 
 
-def _leaks_size_call(sentence: str) -> bool:
+def _leaks_size_call(sentence: str, facts: dict[str, Any] | None = None) -> bool:
+    """A recommended switch is allowed only when the held-out test supports it."""
+    facts = facts or {}
+    if facts.get("change_supported"):
+        return False
     lowered = sentence.lower()
-    return "change size" in lowered or "recommended size" in lowered or "size call" in lowered
+    if "change size" not in lowered and "switch her size" not in lowered and "recommended size" not in lowered:
+        return False
+    # "does not compare sizes" is not a refusal of the switch. Only a
+    # negation of the change itself keeps the sentence.
+    refusal = (
+        "does not change",
+        "do not change",
+        "don't change",
+        "will not change",
+        "does not switch",
+        "do not switch",
+        "don't switch",
+        "will not switch",
+        "not switch her size",
+    )
+    if any(phrase in lowered for phrase in refusal):
+        return False
+    return True
 
 
 def _size_line(facts: dict[str, Any]) -> str:
@@ -585,17 +657,30 @@ def _allowed_sizes(facts: dict[str, Any]) -> set[float]:
 
 
 def _prompt(facts: dict[str, Any], question: str, *, revealed: bool) -> tuple[str, str]:
-    system = (
-        "Answer the visitor directly in two or three sentences. "
-        "If they make a claim, say whether it is true and cite the metrics. "
-        "Use the review, shopper, and item counts, the source split, and the chart shares. "
-        "Then say what the chart cannot show: it is not a prediction for this shopper. "
-        "Use only numbers that appear in the context. "
-        "Do not invent a share or a dollar amount. Do not recommend a different size. "
-        "Do not mention an API key or a file path."
-    )
-    if not revealed:
-        system += " The size call is not available yet. Do not guess it."
+    if int(facts.get("week") or 1) <= 1:
+        system = (
+            "Answer the visitor directly in two or three sentences. "
+            "If they make a claim, say whether it is true and cite the metrics. "
+            "Use the review, shopper, and item counts, the source split, and the chart shares. "
+            "Then say what the chart cannot show: it is not a prediction for this shopper. "
+            "Use only numbers that appear in the context. "
+            "Do not invent a share or a dollar amount. Do not recommend a different size. "
+            "Do not mention an API key or a file path."
+        )
+        if not revealed:
+            system += " The size call is not available yet. Do not guess it."
+    else:
+        system = (
+            "Answer the visitor in two or three sentences using only this week's context. "
+            "If they make a claim, say whether it is true and cite the numbers in the context. "
+            "Use the printed percentages and the whole-dollar amount. "
+            "Do not add extra decimal places. "
+            "Recommend a different size only when change_supported is true. "
+            "When change_supported is false, say to keep the size she is holding and cite the two held-out rates. "
+            "Say whether a figure is simulated, illustrative, or a made-up file when the context says so. "
+            "The suggestion group is a simulated arm, not the fit model's test score. "
+            "Do not mention an API key or a file path."
+        )
     payload = {"context": facts, "question": question or "What does the chart show?"}
     return system, json.dumps(payload)
 

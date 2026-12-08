@@ -1,7 +1,9 @@
 """Week order for the hiring-manager tour.
 
-Four weeks. Each week keeps the analysis steps it groups. A banner belongs
-to the week and the action that produced it. Moving to another week drops it.
+Three weeks. Week 1 is the shopper and the reviews. Week 2 is the three
+scores and the size decision. Week 3 is the simulated figures and this
+visit's notes. A banner belongs to the week and the action that produced
+it. Moving to another week drops it.
 """
 
 from __future__ import annotations
@@ -38,44 +40,29 @@ WEEKS: tuple[Week, ...] = (
     ),
     Week(
         number=2,
-        id="call",
-        title="The size call",
+        id="trust",
+        title="What to trust",
         intro=(
-            "This week sends the size she is already considering, "
-            "then reads the three chances the model gives back."
+            "This week names three ways to score the word a reviewer used, "
+            "then says whether her size should change."
         ),
-        show_label="Show me the size call",
-        sections=("The size she is considering", "The size call"),
+        show_label="Show me",
+        sections=("Similar items", "Was the model any good", "The size she is holding"),
         gloss=(
-            ("Confidence", "The chance the model gives to the word it picked."),
-            ("Nearby size", "A size next to the one she is holding. The call may suggest it for her height and weight."),
+            ("Average miss", "How far the chances were from the word the reviewer used. Lower is better."),
+            ("Fit rate", "The share of public reviews that said fit. It is not a return rate."),
         ),
     ),
     Week(
         number=3,
-        id="trust",
-        title="What to trust",
-        intro=(
-            "This week lists other items in the same category, "
-            "then shows whether the model beat a simple rule."
-        ),
-        show_label="Show me what to trust",
-        sections=("Similar items", "Was the model any good"),
-        gloss=(
-            ("Fit rate", "The share of public reviews that said fit. It is not a return rate."),
-            ("Average miss", "How far the chances were from the word the reviewer used. Lower is better."),
-        ),
-    ),
-    Week(
-        number=4,
         id="close",
         title="The recommendation",
         intro=(
-            "This week separates the simulated shopper experiment from the public reviews, "
-            "states the size to show her, and closes the notes from this visit."
+            "This week labels the simulated shoppers, the illustrative dollars, "
+            "and the made-up purchase file, and it keeps this visit's notes."
         ),
-        show_label="Show me the recommendation",
-        sections=("What is simulated", "The recommendation"),
+        show_label="Show me",
+        sections=("What is simulated", "The recommendation", "Notes from this visit"),
         gloss=(
             ("Simulated", "Made up shoppers, labeled as such. Not store traffic."),
             ("Resolve", "Marks this visit's notes closed. It does not delete the public reviews."),
@@ -84,6 +71,10 @@ WEEKS: tuple[Week, ...] = (
 )
 
 _BY_NUMBER = {week.number: week for week in WEEKS}
+
+
+def last_week() -> int:
+    return WEEKS[-1].number
 
 
 def week_by_number(number: int) -> Week:
@@ -119,7 +110,8 @@ def show_week(state: TourState) -> TourState:
 
 
 def go_week(state: TourState, number: int) -> TourState:
-    number = 1 if number < 1 else 4 if number > 4 else number
+    last = last_week()
+    number = 1 if number < 1 else last if number > last else number
     if number == state.week:
         return replace(state, busy=False)
     return TourState(
@@ -132,7 +124,7 @@ def go_week(state: TourState, number: int) -> TourState:
 
 
 def next_week(state: TourState) -> TourState:
-    if state.week >= 4:
+    if state.week >= last_week():
         return replace(state, busy=False)
     return go_week(state, state.week + 1)
 

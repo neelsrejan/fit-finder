@@ -49,14 +49,13 @@ python -m pytest
 streamlit run streamlit_app.py
 ```
 
-The app is a four-week tour. Each week has a one-sentence intro, one Show me button, and one filled Next button. Next is the only filled button. Show me, Save, and Resolve are outlined.
+The app is a three-week tour. Each week has a one-sentence intro, one Show me button, and one filled Next button. Next is the only filled button. Show me, Save, and Resolve are outlined.
 
-1. Week 1. The question, then The reviews. Show me loads the Rivet dress and the public review mix.
-2. Week 2. The size she is considering, then The size call.
-3. Week 3. Similar items, then Was the model any good. Held-out log loss stays a number. The gloss sits beside it.
-4. Week 4. What is simulated, then The recommendation. Resolve closes this visit's Neon notes. It does not spend the daily save budget.
+1. Week 1. The question, then The reviews. The reviews are on the page when it loads. Show me reveals the finding.
+2. Week 2. Similar items, then Was the model any good, then The size she is holding. A size change is on the page only when the held-out test supports it.
+3. Week 3. What is simulated, then The recommendation, then Notes from this visit. Resolve closes this visit's notes. It does not spend the daily save budget.
 
-Save writes a real row to Neon when `FIT_FINDER_DATABASE_URL` is set on the Streamlit app. The plan names no ticket tool, so there is no task board. If that secret is missing, the page says Neon is not configured. The Render API still serves the public reviews.
+Save writes a row through the Render API into Neon. The page lists the notes from this visit and no other visit. A Sunday job deletes visitor notes older than seven days. The Streamlit app does not need the database URL for that write. If the API has no database URL, the page says notes are not connected.
 
 `fit-finder-api` is still the service. It listens on `127.0.0.1:8000` when `PORT` is unset. The tour calls `FIT_FINDER_PUBLIC_API_URL` when that is set, otherwise the origin in `deploy/public.json` (`https://fit-finder-27yw.onrender.com`). `FIT_FINDER_GUIDE_BACKEND=public_artifact` stays on the committed files. `FIT_FINDER_GUIDE_BACKEND=synthetic` is the CI fixture, and the banner says so. The synthetic fixture is not the hosted table.
 

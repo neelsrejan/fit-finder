@@ -265,7 +265,7 @@ def test_hosted_shell_matches_the_invalid_agent_theme_and_has_no_secret():
     assert _scheme() not in blob
     assert "kaggle_key=" not in blob.lower()
     weeks = (ROOT / "src" / "fit_finder" / "tour" / "weeks.py").read_text()
-    assert "Week {int(week)} of 4" in (ROOT / "src" / "fit_finder" / "tour" / "chrome.py").read_text()
+    assert "Week {int(week)} of {int(total)}" in (ROOT / "src" / "fit_finder" / "tour" / "chrome.py").read_text()
     assert "Show me the reviews" not in weeks
     assert "did not answer in time" not in app
     assert "saved public reviews" not in app
@@ -281,12 +281,12 @@ def test_hosted_shell_matches_the_invalid_agent_theme_and_has_no_secret():
     for title in (
         "The question",
         "The reviews",
-        "The size she is considering",
-        "The size call",
         "Similar items",
         "Was the model any good",
+        "The size she is holding",
         "What is simulated",
         "The recommendation",
+        "Notes from this visit",
     ):
         assert title in readme
     audit = (ROOT / "docs" / "UI_AUDIT.md").read_text()
@@ -312,15 +312,54 @@ def test_week_one_public_reviews_have_no_saved_copy_notice(monkeypatch):
     app.run()
     assert not app.exception, app.exception
     text = _visible(app)
-    assert "Week 1 of 4" in text
+    assert "Week 1 of 3" in text
     assert "saved copy" not in text.lower()
     assert "275,334 public reviews" not in text
 
 
-def test_streamlit_app_walks_four_weeks(monkeypatch):
+def test_streamlit_app_walks_three_weeks(monkeypatch):
     pytest.importorskip("streamlit")
+    from datetime import datetime, timezone
+
     from streamlit.testing.v1 import AppTest
 
+    from fit_finder.tour.notes import HttpNotes, MemoryStore, NoteLog, resolve_session, save_note
+
+    memory = MemoryStore()
+
+    def _save(self, session_id, week, body):
+        del self
+        return save_note(
+            memory,
+            session_id=session_id,
+            week=week,
+            body=body,
+            owner=False,
+            session_writes=memory.count_session(session_id),
+            now=datetime.now(timezone.utc),
+        )
+
+    def _resolve(self, session_id):
+        del self
+        return resolve_session(
+            memory,
+            session_id=session_id,
+            owner=False,
+            session_writes=memory.count_session(session_id),
+            now=datetime.now(timezone.utc),
+        )
+
+    def _log(self, session_id):
+        del self
+        rows = tuple(
+            {"week": note.week, "body": note.body, "closed": note.closed_at is not None}
+            for note in memory.list_session(session_id)
+        )
+        return NoteLog(True, "", rows)
+
+    monkeypatch.setattr(HttpNotes, "save", _save)
+    monkeypatch.setattr(HttpNotes, "resolve", _resolve)
+    monkeypatch.setattr(HttpNotes, "log", _log)
     monkeypatch.setenv("FIT_FINDER_GUIDE_BACKEND", "synthetic")
     monkeypatch.delenv("FIT_FINDER_DATABASE_URL", raising=False)
     monkeypatch.delenv("FIT_FINDER_OWNER_PASSCODE", raising=False)
@@ -328,7 +367,7 @@ def test_streamlit_app_walks_four_weeks(monkeypatch):
     app.run()
     assert not app.exception, app.exception
     text = _visible(app)
-    assert "Week 1 of 4" in text
+    assert "Week 1 of 3" in text
     assert "Show me the reviews" not in text
     assert "On this page" not in text
     assert "st.sidebar" not in (ROOT / "app" / "streamlit_app.py").read_text()
@@ -355,36 +394,58 @@ def test_streamlit_app_walks_four_weeks(monkeypatch):
     assert "saved wording" not in shown.lower()
     assert "66%" not in shown
     assert "Reviews by the word the shopper used" in shown
-    for week, heading in (
-        (2, "The size she is considering"),
-        (3, "Similar items"),
-        (4, "What is simulated"),
-    ):
-        _click(app, "Next").run()
-        assert not app.exception, app.exception
-        arrived = _visible(app)
-        assert f"Week {week} of 4" in arrived
-        assert heading in arrived
-        assert "Ask the agent" in arrived
-        assert "You asked." not in arrived
-        assert "This week's finding" not in arrived
-        assert "Change size" not in arrived
-        assert "saved copy" not in arrived.lower()
-        _click(app, "Show me").run()
-        assert not app.exception, app.exception
-        assert "This week's finding" in _visible(app)
+    _click(app, "Next").run()
+    assert not app.exception, app.exception
+    second = _visible(app)
+    assert "Week 2 of 3" in second
+    assert "Similar items" in second
+    assert "Was the model any good" in second
+    assert "The size she is holding" in second
+    assert "logistic regression" in second
+    assert "majority-class" in second
+    assert "LightGBM" in second
+    assert "0.69" in second
+    assert "0.79" in second
+    assert "0.70" in second
+    assert "Change size" not in second
+    _click(app, "Show me").run()
+    assert "This week's finding" in _visible(app)
+    _click(app, "Next").run()
+    assert not app.exception, app.exception
+    third = _visible(app)
+    assert "Week 3 of 3" in third
+    assert "What is simulated" in third
+    assert "Simulated." in third
+    assert "32.9%" in third
+    assert "27.1%" in third
+    assert "Illustrative." in third
+    assert "Made-up file" in third
+    assert "8,000" in third
+    assert "$4,640" in third
+    assert "Notes from this visit" in third
+    assert "No notes saved this visit." in third
+    assert "Change size" not in third
+    _click(app, "Show me").run()
+    assert not app.exception, app.exception
+    _click(app, "Save this week's note").run()
+    assert not app.exception, app.exception
+    saved = _visible(app)
+    assert "Saved note" in saved
+    assert "32.9% versus 27.1%" in saved
+    assert "Open" in saved
     _click(app, "Resolve").run()
     assert not app.exception, app.exception
     resolved = _visible(app)
-    assert "Saving isn't turned on in this demo, so there is nothing to close." in resolved
-    assert "Resolve" in resolved
+    assert "Closed 1" in resolved
+    assert "Closed)" in resolved
+    assert "Saving isn't turned on" not in resolved
     _click(app, "Finish").run()
     assert not app.exception, app.exception
     finished = _visible(app)
-    assert "You finished the four weeks" in finished
-    assert "Saving isn't turned on in this demo." in finished
+    assert "You finished the three weeks" in finished
+    assert "Saving isn't turned on" not in finished
     assert "nudge to check" not in finished
-    assert "$4,640" in _visible(app)
+    assert "$4,640" in finished
     assert _scheme() not in finished
 
 

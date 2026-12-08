@@ -1,6 +1,6 @@
 # UX review
 
-Bar: a hiring manager can finish four weeks without learning the project vocabulary. One filled button moves the story. Save, Show me, and Resolve are outlined.
+Bar: a hiring manager can finish the three-week tour without learning the project vocabulary. One filled button moves the story. Save, Show me, and Resolve are outlined.
 
 ## Before
 

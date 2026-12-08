@@ -67,6 +67,13 @@ class Decision:
     message: str
 
 
+@dataclass(frozen=True)
+class NoteLog:
+    ok: bool
+    message: str
+    notes: tuple[dict, ...] = ()
+
+
 def fresh_session_id() -> str:
     return secrets.token_hex(8)
 
@@ -160,6 +167,13 @@ class MemoryStore:
     def all_notes(self) -> list[Note]:
         return list(self.notes.values())
 
+    def count_session(self, session_id: str) -> int:
+        return sum(1 for note in self.notes.values() if note.session_id == session_id and not is_owner_record(note))
+
+    def list_session(self, session_id: str) -> list[Note]:
+        rows = [note for note in self.notes.values() if note.session_id == session_id and not is_owner_record(note)]
+        return sorted(rows, key=lambda note: note.created_at)
+
     def open_for(self, session_id: str) -> list[Note]:
         return [note for note in self.notes.values() if note.session_id == session_id and note.closed_at is None]
 
@@ -227,6 +241,34 @@ class NeonNotes:
                 (note.note_id, note.session_id, note.week, note.body, note.created_at, note.closed_at, note.owner_seed),
             )
             conn.commit()
+
+    def count_session(self, session_id: str) -> int:
+        with self._connect() as conn:
+            cur = conn.cursor()
+            cur.execute(
+                """
+                SELECT COUNT(*) FROM tour_notes
+                WHERE session_id = %s AND owner_seed = FALSE
+                """,
+                (session_id,),
+            )
+            row = cur.fetchone()
+        return int(row[0]) if row else 0
+
+    def list_session(self, session_id: str) -> list[Note]:
+        with self._connect() as conn:
+            cur = conn.cursor()
+            cur.execute(
+                """
+                SELECT note_id, session_id, week, body, created_at, closed_at, owner_seed
+                FROM tour_notes
+                WHERE session_id = %s AND owner_seed = FALSE
+                ORDER BY created_at
+                """,
+                (session_id,),
+            )
+            rows = cur.fetchall()
+        return [_row(row) for row in rows]
 
     def open_for(self, session_id: str) -> list[Note]:
         with self._connect() as conn:
@@ -407,6 +449,100 @@ def resolve_session(store: Any, *, session_id: str, owner: bool, session_writes:
         if store.close(note.note_id, target, now):
             closed += 1
     return Decision(True, f"Closed {closed} notes from this visit.")
+
+
+def list_visit(store: Any, session_id: str) -> list[Note]:
+    """This visitor's notes, open and closed. Owner seeds and other visits stay out."""
+    if not session_id or is_reserved_session(session_id):
+        return []
+    rows = store.list_session(session_id) if hasattr(store, "list_session") else []
+    return [note for note in rows if note.session_id == session_id and not is_owner_record(note)]
+
+
+def is_reserved_session(session_id: str) -> bool:
+    text = str(session_id or "")
+    return text.startswith("owner-") or text == OWNER_SEED_SESSION
+
+
+class HttpNotes:
+    """Notes through the Render API, which writes Neon. The page does not hold the database URL."""
+
+    def __init__(self, base: str, timeout: float = 8.0) -> None:
+        self.base = str(base or "").rstrip("/")
+        self.timeout = float(timeout)
+
+    def save(self, session_id: str, week: int, body: str) -> Decision:
+        status, payload, problem = self._json("POST", "/tour/notes", {"session_id": session_id, "week": week, "body": body})
+        return _decision_from(status, payload, problem)
+
+    def resolve(self, session_id: str) -> Decision:
+        status, payload, problem = self._json("POST", "/tour/notes/resolve", {"session_id": session_id})
+        return _decision_from(status, payload, problem)
+
+    def log(self, session_id: str) -> NoteLog:
+        status, payload, problem = self._json("GET", "/tour/notes", None, params={"session_id": session_id})
+        if problem:
+            return NoteLog(False, problem, ())
+        rows = payload.get("notes") if isinstance(payload, dict) else None
+        if status >= 400 or not isinstance(rows, list):
+            detail = ""
+            if isinstance(payload, dict):
+                detail = str(payload.get("detail") or payload.get("message") or "")
+            return NoteLog(False, detail or "The notes log did not load.", ())
+        clean = []
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            clean.append(
+                {
+                    "week": int(row.get("week") or 0),
+                    "body": str(row.get("body") or ""),
+                    "closed": bool(row.get("closed")),
+                }
+            )
+        return NoteLog(True, "", tuple(clean))
+
+    def _json(
+        self,
+        method: str,
+        path: str,
+        payload: dict | None,
+        params: dict | None = None,
+    ) -> tuple[int, dict, str]:
+        import httpx
+
+        if not self.base:
+            return 0, {}, "The notes service did not answer."
+        try:
+            response = httpx.request(
+                method,
+                f"{self.base}{path}",
+                json=payload,
+                params=params,
+                timeout=self.timeout,
+            )
+        except Exception:
+            return 0, {}, "The notes service did not answer."
+        try:
+            body = response.json()
+        except Exception:
+            body = {}
+        if not isinstance(body, dict):
+            body = {}
+        return int(response.status_code), body, ""
+
+
+def _decision_from(status: int, payload: dict, problem: str) -> Decision:
+    if problem:
+        return Decision(False, problem)
+    if "ok" in payload:
+        return Decision(bool(payload.get("ok")), str(payload.get("message") or ""))
+    detail = str(payload.get("detail") or "")
+    if status == 404:
+        return Decision(False, "The notes service does not have this route yet.")
+    if status >= 400:
+        return Decision(False, detail or "The notes service did not accept this visit's note.")
+    return Decision(False, "The notes service did not accept this visit's note.")
 
 
 def run_cleanup(store: Any, *, now: datetime | None = None, max_delete: int = CLEANUP_MAX_DELETE) -> dict[str, Any]:

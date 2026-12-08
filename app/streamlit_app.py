@@ -25,6 +25,7 @@ from fit_finder.guide.charts import (
     experiment_figure,
     fit_mix_figure,
     logloss_figure,
+    made_up_file_figure,
     probability_figure,
     review_count_figure,
 )
@@ -41,24 +42,25 @@ from fit_finder.guide.steps import STEPS, GuideState
 from fit_finder.tour.agent import advise, week_facts
 from fit_finder.tour.chrome import PRIMARY_KEY, accent_css, progress_caption
 from fit_finder.tour.notes import (
+    HttpNotes,
     connect_neon,
     fresh_session_id,
     resolve_session,
     save_note,
 )
 from fit_finder.tour.plain import (
-    NOT_CLOSED,
-    NOT_SAVED,
     APPROACH_CAPTION,
-    POWER_BI_PARAGRAPH,
-    UNSAVED_VISIT,
+    displayed_approaches,
+    displayed_simulation,
+    displayed_size,
     dollar_line,
     item_rows,
     model_note,
     request_rows,
     review_banner,
     simulated_rows,
-    size_change,
+    simulation_captions,
+    size_advice_text,
     size_story,
     training_line,
     trust_sentence,
@@ -70,6 +72,7 @@ from fit_finder.tour.weeks import (
     banner_text,
     finish,
     go_week,
+    last_week,
     next_week,
     remember,
     restart,
@@ -338,7 +341,7 @@ def _quality(walk: dict) -> None:
     c2.metric("Share of reviews called correctly", f'{test["accuracy"]:.0%}')
     st.plotly_chart(logloss_figure(metrics), width="stretch", config={"displayModeBar": False})
     st.caption(APPROACH_CAPTION)
-    st.caption(trust_sentence(walk.get("prediction")))
+    st.caption(trust_sentence(walk.get("prediction"), walk.get("metrics")))
     st.caption("Lower bars are closer to the reviews. The darkest bar is the model this demo uses.")
     st.markdown("**Technical details**")
     details = comparison_frame(metrics)
@@ -351,25 +354,29 @@ def _quality(walk: dict) -> None:
 
 
 def _simulated(walk: dict) -> None:
+    captions = simulation_captions(walk["experiment"], walk["hm"])
     st.plotly_chart(experiment_figure(walk["experiment"]), width="stretch", config={"displayModeBar": False})
-    st.caption(
-        f"Simulated shoppers, not store traffic. {int(walk['experiment']['n_shoppers']):,} shoppers."
-    )
-    st.write(dollar_line(walk["experiment"]["illustrative_dollars"]))
-    rows = simulated_rows(walk)
-    st.dataframe(rows, width="stretch", hide_index=True, height="content")
-    st.markdown("**Why there is no public chart**")
-    st.write(POWER_BI_PARAGRAPH)
-    if load_powerbi_settings().service_principal:
-        found = describe(load_powerbi_settings(), HttpxTransport())
-        for link in found.get("links") or []:
-            url = str(link.get("url") or "")
-            if url.startswith("https://") and "powerbi.com" in url:
-                st.markdown(f"[{link['label']}]({url})")
+    st.caption(captions[0])
+    st.write(captions[1])
+    st.plotly_chart(made_up_file_figure(walk["hm"]), width="stretch", config={"displayModeBar": False})
+    st.caption(captions[2])
+    st.dataframe(simulated_rows(walk), width="stretch", hide_index=True, height="content")
+    _power_bi_links()
+
+
+def _power_bi_links() -> None:
+    settings = load_powerbi_settings()
+    found = describe(settings, HttpxTransport() if settings.service_principal else None)
+    st.caption(found["message"])
+    for link in found.get("links") or []:
+        url = str(link.get("url") or "")
+        label = str(link.get("label") or "Link")
+        if url.startswith("https://"):
+            st.markdown(f"[{label}]({url})")
 
 
 def _outcome(walk: dict) -> None:
-    st.write(size_change(walk.get("prediction")))
+    st.write(size_advice_text(displayed_size(walk.get("prediction"), walk.get("metrics"))))
 
 
 _RENDER = {
@@ -546,6 +553,23 @@ def _note_store():
     return NeonNotes(connect)
 
 
+def _notes_api() -> HttpNotes:
+    base = os.environ.get("FIT_FINDER_NOTES_API_URL", "").strip() or configured_api_base()
+    return HttpNotes(base)
+
+
+def _note_text(week_number: int, walk: dict) -> str:
+    if week_number == 2:
+        return size_advice_text(displayed_size(walk.get("prediction"), walk.get("metrics")))[:500]
+    if week_number >= 3:
+        shown = displayed_simulation(walk["experiment"], walk["hm"])
+        return (
+            f"Simulated return rate {shown['no_suggestion_percent']}% versus {shown['suggestion_percent']}%. "
+            f"Illustrative ${shown['dollars']:,}."
+        )[:500]
+    return week_by_number(week_number).title
+
+
 def _render_week(number: int, walk: dict, guide: GuideState) -> None:
     if number == 1:
         if walk.get("backend") == "synthetic":
@@ -577,26 +601,28 @@ def _render_week(number: int, walk: dict, guide: GuideState) -> None:
         _outcome(walk)
 
 
-def _save(state: TourState, week_number: int) -> None:
+def _save(state: TourState, week_number: int, walk: dict) -> None:
     if st.session_state.get("tour_write_lock"):
         return
     st.session_state.tour_write_lock = "save"
     st.session_state.tour_busy = True
     try:
+        body = _note_text(week_number, walk)
         store = _note_store()
         if store is None:
-            text = NOT_SAVED
+            text = _notes_api().save(state.session_id, week_number, body).message
         else:
             from datetime import datetime, timezone
 
             store.ensure()
+            writes = store.count_session(state.session_id)
             result = save_note(
                 store,
                 session_id=state.session_id,
                 week=week_number,
-                body=week_by_number(week_number).title,
+                body=body,
                 owner=state.owner,
-                session_writes=int(st.session_state.tour_writes),
+                session_writes=writes,
                 now=datetime.now(timezone.utc),
             )
             text = result.message
@@ -618,7 +644,7 @@ def _resolve(state: TourState) -> None:
     try:
         store = _note_store()
         if store is None:
-            text = NOT_CLOSED
+            text = _notes_api().resolve(state.session_id).message
         else:
             from datetime import datetime, timezone
 
@@ -672,14 +698,12 @@ def _complete_show(state: TourState, backend: str) -> TourState:
 
 def _finish_screen(backend: str) -> None:
     st.progress(1.0)
-    st.subheader("You finished the four weeks")
+    st.subheader("You finished the three weeks")
     guide = GuideState()
     with st.spinner(_loading(backend)):
         walk = _walk(guide, backend)
-    st.write(size_change(walk.get("prediction")))
+    st.write(size_advice_text(displayed_size(walk.get("prediction"), walk.get("metrics"))))
     st.write(dollar_line(walk["experiment"]["illustrative_dollars"]))
-    if not os.environ.get("FIT_FINDER_DATABASE_URL", "").strip():
-        st.write(UNSAVED_VISIT)
     if st.button("Start again", key="restart", type="primary"):
         st.session_state.tour_talk = {}
         st.session_state.tour_insights = {}
@@ -732,67 +756,113 @@ def _week_page(backend: str) -> None:
         _finish_screen(backend)
         return
     week = week_by_number(state.week)
-    st.progress(state.week / 4)
-    st.caption(progress_caption(state.week, week.title))
+    st.progress(state.week / len(WEEKS))
+    st.caption(progress_caption(state.week, week.title, len(WEEKS)))
     st.write(week.intro)
     guide = GuideState()
     _week_flow(backend, state, guide)
 
 
-def _visible_week(number: int, walk: dict, guide: GuideState) -> None:
+def _approaches(walk: dict) -> None:
+    metrics = walk["metrics"]
+    for row in displayed_approaches(metrics):
+        st.write(
+            f"**{row['name']}** is {row['algorithm']}. "
+            f"Average miss {row['average_miss']:.2f}. Called correctly {row['called_correctly']}%. "
+            f"{row['why']}"
+        )
+    st.plotly_chart(logloss_figure(metrics), width="stretch", config={"displayModeBar": False})
+    st.caption(
+        "Held-out public reviews. Not simulated shoppers. "
+        "Lower average miss is better. The darkest bar is the score this page uses."
+    )
+    st.dataframe(comparison_frame(metrics), width="stretch", hide_index=True, height="content")
+
+
+def _size_holding(walk: dict) -> None:
+    prediction = walk.get("prediction")
+    if not prediction:
+        st.write("The size call did not return.")
+        return
+    st.caption(
+        "Chance the reviewer uses each word for the size she is holding. "
+        "This is not a comparison of sizes, and it is not a return rate."
+    )
+    st.plotly_chart(probability_figure(prediction), width="stretch", config={"displayModeBar": False})
+    st.write(size_advice_text(displayed_size(prediction, walk.get("metrics"))))
+
+
+def _notes_log(session_id: str) -> None:
+    st.markdown("**Notes from this visit**")
+    st.caption(
+        "Only this visit. Visitor notes older than seven days are deleted. "
+        "Another visitor's notes are not listed."
+    )
+    store = _note_store()
+    if store is None:
+        found = _notes_api().log(session_id)
+        if not found.ok:
+            st.write(found.message or "The notes log did not load.")
+            return
+        rows = list(found.notes)
+    else:
+        try:
+            store.ensure()
+            rows = [
+                {"week": note.week, "body": note.body, "closed": note.closed_at is not None}
+                for note in store.list_session(session_id)
+                if note.session_id == session_id
+            ]
+        except Exception:
+            st.write("The notes log did not load.")
+            return
+    if not rows:
+        st.write("No notes saved this visit.")
+        return
+    for row in rows:
+        state_word = "Closed" if row["closed"] else "Open"
+        st.write(f"Week {int(row['week'])}. {row['body']} ({state_word})")
+
+
+def _visible_week(number: int, walk: dict, guide: GuideState, session_id: str) -> None:
     if number == 1:
         _render_week(1, walk, guide)
         return
     if number == 2:
-        st.subheader("The size she is considering")
-        st.dataframe(request_rows(walk["request"]), width="stretch", hide_index=True)
-        st.subheader("The size call")
-        if walk.get("prediction"):
-            st.plotly_chart(probability_figure(walk["prediction"]), width="stretch", config={"displayModeBar": False})
-        return
-    if number == 3:
         st.subheader("Similar items")
         rows = walk.get("recommendations") or []
         if rows:
             st.plotly_chart(review_count_figure(rows), width="stretch", config={"displayModeBar": False})
+            st.caption("The bars count reviews for each similar item. They are not the share who said the item fit.")
             st.dataframe(item_rows(rows), width="stretch", hide_index=True)
+        else:
+            st.write("No similar items came back for this category.")
         st.subheader("Was the model any good")
-        metrics = walk["metrics"]
-        chosen = metrics["chosen_model"]
-        test = metrics["test"][chosen]
-        c1, c2 = st.columns(2)
-        c1.metric("Average miss", f'{test["log_loss"]:.2f}')
-        c2.metric("Share of reviews called correctly", f'{test["accuracy"]:.0%}')
-        st.plotly_chart(logloss_figure(metrics), width="stretch", config={"displayModeBar": False})
-        st.dataframe(comparison_frame(metrics), width="stretch", hide_index=True, height="content")
+        _approaches(walk)
+        st.subheader("The size she is holding")
+        _size_holding(walk)
         return
     st.subheader("What is simulated")
-    st.plotly_chart(experiment_figure(walk["experiment"]), width="stretch", config={"displayModeBar": False})
-    st.dataframe(simulated_rows(walk), width="stretch", hide_index=True, height="content")
-
-
-def _shown_plan(week: int, walk: dict) -> None:
-    if week in (2, 4):
-        st.write(size_change(walk.get("prediction")))
-    elif week == 3:
-        st.write(trust_sentence(walk.get("prediction")))
+    _simulated(walk)
+    st.subheader("The recommendation")
+    st.write(size_advice_text(displayed_size(walk.get("prediction"), walk.get("metrics"))))
+    _notes_log(session_id)
 
 
 def _week_flow(backend: str, state: TourState, guide: GuideState) -> None:
-    """Charts first. Show me reveals only the finding and the plan."""
+    """Charts first. Show me reveals the finding. The size decision is already on the page."""
     with st.spinner(_loading(backend)):
         walk = _walk(guide, backend)
-    _visible_week(state.week, walk, guide)
+    _visible_week(state.week, walk, guide, state.session_id)
     _talk(state.week, walk, revealed=state.shown)
     locked = bool(st.session_state.get("tour_write_lock"))
     if state.shown:
         _finding(state.week, walk)
-        _shown_plan(state.week, walk)
         if st.button("Save this week's note", key="save-note", disabled=locked):
-            _save(state, state.week)
+            _save(state, state.week, walk)
         if banner_text(state) and state.banner_action == "save":
-            st.info(state.banner)
-    if state.week < 4:
+            st.write(state.banner)
+    if state.week < last_week():
         show, forward = st.columns(2)
         with show:
             if st.button(
@@ -817,7 +887,7 @@ def _week_flow(backend: str, state: TourState, guide: GuideState) -> None:
     if st.button("Resolve", key="resolve", disabled=locked):
         _resolve(state)
     if banner_text(state) and state.banner_action == "resolve":
-        st.info(state.banner)
+        st.write(state.banner)
     back, done = st.columns(2)
     with back:
         if st.button("Back", key="tour-back"):
@@ -841,7 +911,7 @@ def main() -> None:
     _scroll_top()
     backend = selected_backend()
     st.title("fit-finder")
-    st.caption("Four weeks. One size decision. Public reviews, then a recommendation.")
+    st.caption("Three weeks. One size decision. Public reviews, then a recommendation.")
     _week_page(backend)
 
 

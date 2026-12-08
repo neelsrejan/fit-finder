@@ -43,7 +43,7 @@ Closest free path: the CSV extracts are in `analytics/extracts/` and the Pages w
 
 The API is live at `https://fit-finder-27yw.onrender.com` on Render's free plan. It reads the Neon table of 275,334 public UCSD reviews. OpenAPI is `https://fit-finder-27yw.onrender.com/docs`.
 
-The front door is the Streamlit walkthrough. Locally that is `streamlit run streamlit_app.py`. On Streamlit Community Cloud it is the URL printed after a deploy from `main` (main file `streamlit_app.py`). The tour is four weeks. Week 1 is the question and the reviews. Week 2 is the size call. Week 3 is similar items and whether the model was any good. Week 4 is what is simulated, the recommendation, and Resolve. The layout audit is `docs/UI_AUDIT.md`. The week-by-week review is `docs/ui/UX_REVIEW.md`.
+The front door is the Streamlit walkthrough. Locally that is `streamlit run streamlit_app.py`. On Streamlit Community Cloud it is the URL printed after a deploy from `main` (main file `streamlit_app.py`). The tour is three weeks. Week 1 is the question and the reviews. Week 2 is the three scores and the size decision. Week 3 is what is simulated, the recommendation, and Resolve. Notes are written through the Render API into Neon. The layout audit is `docs/UI_AUDIT.md`. The week-by-week review is `docs/ui/UX_REVIEW.md`.
 
 1. Open the Streamlit tour and walk the eight steps. The first request after a quiet stretch says it is waking the free server (~1 min), because the free Render instance sleeps after 15 idle minutes. If that call fails, the tour shows the committed public-review artifact and says so. It does not pretend the synthetic fixture is Neon.
 2. The fixture page remains `https://neelsrejan.github.io/fit-finder/demo/`. The extension reads that page. It is not the tour.

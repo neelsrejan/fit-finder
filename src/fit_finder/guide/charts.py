@@ -119,7 +119,34 @@ def experiment_figure(experiment: dict) -> go.Figure:
     fig.update_xaxes(title=dict(text="Group", font=dict(color=INK, size=16)))
     fig.update_yaxes(
         title=dict(text="Simulated return rate", font=dict(color=INK, size=16)),
+        tickformat=".1%",
+    )
+    return fig
+
+
+def made_up_file_figure(hm: dict) -> go.Figure:
+    """Hit rate on the synthetic purchase file. Not H&M customers."""
+    labels = ["Similar-item list", "Purchase-history list"]
+    values = [
+        float(hm["content"]["hit_rate"]),
+        float(hm["collaborative_filtering"]["hit_rate"]),
+    ]
+    texts = [f"{round(value * 1000) / 10:.1f}%" for value in values]
+    fig = go.Figure(
+        go.Bar(
+            x=labels,
+            y=values,
+            marker_color=[NAVY, SAND],
+            text=texts,
+            textposition="outside",
+        )
+    )
+    fig = _finish(fig, "Made-up purchase file, share of lists that found a kept item")
+    fig.update_xaxes(title=dict(text="List", font=dict(color=INK, size=16)))
+    fig.update_yaxes(
+        title=dict(text="Share of tries", font=dict(color=INK, size=16)),
         tickformat=".0%",
+        range=[0, 1],
     )
     return fig
 
