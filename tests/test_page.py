@@ -112,6 +112,90 @@ def test_group_a_matches_the_held_out_bad_fit_share():
     assert importance["scoring"] == "increase in log loss"
 
 
+def test_two_questions_get_different_answers_from_the_fallback_and_the_model():
+    from fit_finder.page.answer import answer, grounded_reply
+
+    facts = {
+        "label": PROXY,
+        "banner": "Design mock, not live traffic",
+        "threshold": 0.5,
+        "chosen_model": "logistic",
+        "shoppers_per_arm_for_2_points": 7768,
+        "formula": "savings = orders × (proxy rate A − proxy rate arm) × follow rate × cost per return",
+        "rating_gap": 0.82,
+        "test": {
+            "logistic": {"log_loss": 0.6923, "accuracy": 0.7286},
+            "majority": {"log_loss": 0.7904, "accuracy": 0.718},
+            "lightgbm": {"log_loss": 0.6981, "accuracy": 0.7201},
+        },
+        "confusion": {"models": {"majority": {"per_class": {"small": {"recall": 0}, "large": {"recall": 0}}}}},
+        "importance": [{"feature": "item_p_large", "log_loss_increase": 0.0654}],
+        "arms": {
+            "A": {"proxy_return_rate": 0.282, "wilson_low": 0.278, "wilson_high": 0.287, "savings": 0.0},
+            "B": {"proxy_return_rate": 0.253, "wilson_low": 0.249, "wilson_high": 0.258, "savings": 14258.0},
+            "C": {"proxy_return_rate": 0.270, "wilson_low": 0.266, "wilson_high": 0.275, "savings": 4173.0},
+        },
+    }
+    warnings = answer("Should we turn on fit warnings?", facts)
+    rates = answer("What is the proxy return rate for each group?", facts)
+    assert warnings != rates
+    assert "Turn on fit warnings" in warnings
+    assert "logistic" in warnings
+    assert "$14,258" in warnings
+    assert "Group A" in rates and "Group B" in rates and "Group C" in rates
+    assert "Turn on fit warnings" not in rates
+    assert PROXY in warnings and PROXY in rates
+
+    def complete(question, page):
+        if "warn" in question.lower():
+            return f"Yes. Turn on fit warnings for group B. {page['label']}."
+        return f"The chosen model is {page['chosen_model']}. {page['label']}."
+
+    warned = grounded_reply("Should we turn on fit warnings?", facts, complete=complete)
+    modeled = grounded_reply("What is the test log loss?", facts, complete=complete)
+    assert warned != modeled
+    assert "Turn on fit warnings for group B" in warned
+    assert "chosen model is logistic" in modeled
+    invented = grounded_reply(
+        "Should we turn on fit warnings?",
+        facts,
+        complete=lambda _question, page: f"Savings are $9,999,999. {page['label']}.",
+    )
+    assert invented == warnings
+
+
+def test_confusion_heatmap_colors_by_row_share_and_prints_counts():
+    from fit_finder.page.charts import confusion_figure
+
+    figure = confusion_figure([[0, 4, 0], [1, 3, 0], [0, 0, 2]], ["small", "fit", "large"])
+    heat = figure.data[0]
+    assert heat.text[0][1] == 4
+    assert heat.z[0][1] == pytest.approx(1)
+    assert heat.z[1][0] == pytest.approx(0.25)
+    assert sum(heat.z[2]) == pytest.approx(1)
+    assert heat.colorbar.title.text == "Row share"
+
+
+def test_the_agent_form_keeps_the_typed_question(monkeypatch):
+    pytest.importorskip("streamlit")
+    from streamlit.testing.v1 import AppTest
+
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    app = AppTest.from_file(str(ROOT / "app" / "streamlit_app.py"), default_timeout=60)
+    app.run()
+    assert not app.exception, app.exception
+    app.text_input[0].set_value("Should we turn on fit warnings?")
+    app.button[0].click().run()
+    assert not app.exception, app.exception
+    text = " ".join(block.value for block in list(app.markdown) + list(app.text))
+    assert "Turn on fit warnings" in text
+    assert "What is the proxy return rate for each group?" not in text or "Turn on fit warnings" in text
+    app.run()
+    assert not app.exception, app.exception
+    again = " ".join(block.value for block in list(app.markdown) + list(app.text))
+    assert "Turn on fit warnings" in again
+
+
 def test_the_agent_stays_on_the_page_numbers():
     scores = pd.read_csv(ROOT / "docs" / "metrics" / "replay_scores.csv")
     bundle = {
