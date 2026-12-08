@@ -16,7 +16,8 @@ import streamlit as st
 
 from fit_finder.events.replay import PROXY_LABEL
 from fit_finder.events.savings import ASSUMPTION_LABEL, FORMULA
-from fit_finder.page.answer import answer
+from fit_finder.page.answer import grounded_reply
+from fit_finder.page.charts import confusion_figure
 from fit_finder.page.load import default_assumptions, load_bundle, readout
 
 NAVY = "#0B3A5B"
@@ -137,13 +138,15 @@ def _models(metrics: dict) -> None:
 
 def _confusion(report: dict) -> None:
     st.header("Confusion matrix")
-    st.write("Rows are the true class. Columns are the predicted class. Each matrix is the full test split.")
-    labels = report["classes"]
+    st.write(
+        "Rows are the true class. Columns are the predicted class. "
+        "The cell text is the count. The color is that count divided by the row total."
+    )
+    labels = list(report["classes"])
     for name in ("majority", "logistic", "lightgbm"):
         block = report["models"][name]
-        matrix = pd.DataFrame(block["matrix"], index=labels, columns=labels)
         st.subheader(name)
-        st.dataframe(matrix, use_container_width=True)
+        st.plotly_chart(confusion_figure(block["matrix"], labels), use_container_width=True)
         scores = pd.DataFrame(block["per_class"]).T
         st.dataframe(scores, use_container_width=True)
 
@@ -238,10 +241,15 @@ def _recommendation(facts: dict) -> None:
 
 def _agent(facts: dict) -> None:
     st.header("Agent")
-    st.write("The reply is grounded only in the numbers on this page.")
-    question = st.text_input("Question", value="What is the proxy return rate for each group?")
-    if question:
-        st.write(answer(question, facts))
+    st.write("The reply is grounded only in the numbers on this page. Press Enter or Ask.")
+    if "agent_question" not in st.session_state:
+        st.session_state.agent_question = "What is the proxy return rate for each group?"
+    with st.form("agent_question_form"):
+        st.text_input("Question", key="agent_question")
+        st.form_submit_button("Ask")
+    question = str(st.session_state.get("agent_question") or "")
+    st.session_state.agent_answer = grounded_reply(question, facts)
+    st.write(st.session_state.agent_answer)
 
 
 main()
