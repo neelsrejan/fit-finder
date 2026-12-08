@@ -4,9 +4,6 @@ from __future__ import annotations
 
 from typing import Any
 
-NOT_SAVED = "Saving isn't turned on in this demo, so your note stays on this page."
-NOT_CLOSED = "Saving isn't turned on in this demo, so there is nothing to close."
-
 _REQUEST_LABELS = {
     "category": "Category",
     "size_index": "Size considered",
@@ -77,16 +74,6 @@ def trust_sentence(prediction: dict | None = None, metrics: dict | None = None) 
     return size_advice_text(displayed_size(prediction, metrics))
 
 
-def size_change(prediction: dict | None) -> str:
-    if not prediction:
-        return "There is no size suggestion."
-    ordered = float(prediction["ordered_size"])
-    suggested = float(prediction["recommended_size"])
-    if suggested == ordered:
-        return f"Keep size {ordered:g}."
-    return f"Change size {ordered:g} to {suggested:g}."
-
-
 def dollar_line(amount: float) -> str:
     return f"The made-up shoppers illustrate ${float(amount):,.0f}. That is not money from a store."
 
@@ -103,7 +90,6 @@ def training_line(rows: int | None) -> str:
 
 
 SHOW_CALL = "The size call for this shopper is below."
-UNSAVED_VISIT = "Saving isn't turned on in this demo."
 APPROACH_CAPTION = (
     "Most common word always picks the word reviewers use most. "
     "Simple score is one weighted score. "
@@ -225,6 +211,17 @@ def size_advice_text(decision: dict) -> str:
             "so this page does not switch her size."
         )
     return f"{lead}Keep size {ordered:g}.{point}{held}"
+
+
+def short_size_line(decision: dict) -> str:
+    """One line for every page except the week 2 size section."""
+    if not decision.get("known"):
+        return "There is no size suggestion."
+    ordered = float(decision["ordered_size"])
+    if decision.get("show_change"):
+        neighbor = float(decision["neighbor_size"])
+        return f"Change size {ordered:g} to {neighbor:g}. Week 2 explains why."
+    return f"Keep size {ordered:g}. Week 2 explains why."
 
 
 def displayed_simulation(experiment: dict | None, hm: dict | None) -> dict:

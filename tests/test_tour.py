@@ -24,7 +24,7 @@ from fit_finder.tour.notes import (
     visible_notes,
 )
 from fit_finder.tour.powerbi import FREE_MESSAGE, PowerBiSettings, describe
-from fit_finder.tour.weeks import TourState, banner_text, next_week, remember
+from fit_finder.tour.weeks import TourState, banner_text, go_week, next_week, remember, show_week
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -160,14 +160,12 @@ def test_visitor_copy_has_no_raw_fields_and_the_banner_matches_the_connection():
     assert "$4,640" in table
     page = (ROOT / "analytics" / "powerbi" / "public.html").read_text()
     assert "analytics/" not in page
-    from fit_finder.tour.plain import POWER_BI_PARAGRAPH, dollar_line, size_change
+    from fit_finder.tour.plain import POWER_BI_PARAGRAPH, dollar_line
 
     assert "Power BI" not in POWER_BI_PARAGRAPH
     assert "repository" not in POWER_BI_PARAGRAPH.lower()
     assert "hiring" not in POWER_BI_PARAGRAPH.lower()
     assert dollar_line(4640) == "The made-up shoppers illustrate $4,640. That is not money from a store."
-    same = {"ordered_size": 8, "recommended_size": 6}
-    assert size_change(same) == "Change size 8 to 6."
 
 
 def test_caption_and_banner_colors_clear_aa():
@@ -179,6 +177,16 @@ def test_gloss_does_not_replace_the_number():
     number, gloss = beside("0.6925", "Lower is better.")
     assert number == "0.6925"
     assert "0.6925" not in gloss
+
+
+def test_back_keeps_show_me_and_next_starts_fresh():
+    shown = show_week(TourState(week=3))
+    back = go_week(shown, 2, keep_shown=True)
+    assert back.week == 2
+    assert back.shown is True
+    arrived = next_week(show_week(TourState(week=2)))
+    assert arrived.week == 3
+    assert arrived.shown is False
 
 
 def test_next_week_drops_the_banner():
@@ -1194,3 +1202,162 @@ def test_unsupported_switch_is_dropped_when_the_sentence_also_says_does_not(monk
     assert "Change size 8 to 6" not in reply.text
     assert "Keep size 8" in reply.text
     assert "does not switch" in reply.text
+    assert "The model is 78% sure" not in reply.text
+
+
+def test_a_sure_percent_is_dropped_with_the_size_switch(monkeypatch):
+    import httpx
+
+    from fit_finder.tour.agent import advise
+
+    facts = {
+        "week": 2,
+        "known": True,
+        "ordered_size": 8,
+        "neighbor_size": 6,
+        "fit_percent": 78,
+        "search_right_percent": 12.1,
+        "usual_right_percent": 24.7,
+        "change_supported": False,
+        "show_change": False,
+    }
+    monkeypatch.setenv("GROQ_API_KEY", "sk-test-key")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        del request
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {"message": {"content": "The model is 78% sure. Change size 8 to 6."}}
+                ]
+            },
+        )
+
+    reply = advise(facts, "What size should she change to?", transport=httpx.MockTransport(handler))
+    assert reply.fallback is True
+    assert "The model is 78% sure" not in reply.text
+    assert "Change size 8 to 6" not in reply.text
+    assert "Keep size 8" in reply.text
+
+
+def test_week_three_live_answers_keep_the_simulation_label(monkeypatch):
+    import httpx
+
+    from fit_finder.tour.agent import advise
+
+    facts = {
+        "week": 3,
+        "shoppers": 8000,
+        "no_suggestion_percent": 32.9,
+        "suggestion_percent": 27.1,
+        "dollars": 4640,
+        "similar_list_percent": 57.5,
+        "history_list_percent": 10.0,
+        "known": True,
+        "ordered_size": 8,
+        "change_supported": False,
+        "show_change": False,
+    }
+    monkeypatch.setenv("GROQ_API_KEY", "sk-test-key")
+    drafts = (
+        "You would save $4,640 a year, because returns really fall from 32.9% to 27.1%.",
+        "Returns fall from 32.9% to 27.1%.",
+        "Real savings are $4,640.",
+    )
+    for draft in drafts:
+        reply = advise(facts, "What do the bars show?", transport=httpx.MockTransport(lambda request, body=draft: httpx.Response(
+            200, json={"choices": [{"message": {"content": body}}]}
+        )))
+        assert reply.fallback is True
+        assert "would save" not in reply.text
+        assert "Real savings" not in reply.text
+        assert "Returns fall" not in reply.text
+    labeled = (
+        "The simulated return rate moves from 32.9% to 27.1%. "
+        "The illustrative dollars are $4,640. That is not store revenue."
+    )
+    live = advise(
+        facts,
+        "What do the bars show?",
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(200, json={"choices": [{"message": {"content": labeled}}]})
+        ),
+    )
+    assert live.fallback is False
+    assert "simulated" in live.text
+    assert "illustrative" in live.text
+    assert "$4,640" in live.text
+    assert "not store revenue" in live.text
+
+
+def test_a_shopper_question_uses_the_count_and_a_model_question_names_the_scores():
+    from fit_finder.tour.agent import advise, week_facts
+
+    walk = {
+        "profile": {"rows": 275334, "users": 153529, "items": 7228, "fit": {"fit": 198815, "small": 38753, "large": 37766}},
+        "case": {"title": "Rivet dress", "category": "dress", "size_index": 8, "height_in": 65, "price": 128},
+        "prediction": {
+            "ordered_size": 8,
+            "recommended_size": 6,
+            "probabilities": {"fit": 0.78, "small": 0.1, "large": 0.12},
+        },
+        "recommendations": [{"n_reviews": 40, "fit_rate": 0.62}],
+        "metrics": {
+            "chosen_model": "logistic",
+            "directional_accuracy": 0.1212,
+            "most_common_size_directional_accuracy": 0.2474,
+            "test": {
+                "majority": {"log_loss": 0.79, "accuracy": 0.72},
+                "logistic": {"log_loss": 0.69, "accuracy": 0.73},
+                "lightgbm": {"log_loss": 0.70, "accuracy": 0.72},
+            },
+        },
+    }
+    week1 = week_facts(1, walk, revealed=True)
+    shoppers = advise(week1, "how many shoppers")
+    assert "153,529" in shoppers.text
+    assert "Reviews by the word" not in shoppers.text
+    week2 = week_facts(2, walk, revealed=True)
+    models = advise(week2, "which model did you use?")
+    assert "logistic regression" in models.text
+    assert "majority-class" in models.text
+    assert "LightGBM" in models.text
+    assert "0.69" in models.text
+    assert "0.79" in models.text
+    assert "0.70" in models.text
+    assert "nearby-size search" not in models.text
+
+
+def test_notes_log_404_is_plain_and_a_timeout_is_retried_once(monkeypatch):
+    import httpx
+
+    from fit_finder.tour.notes import HttpNotes
+
+    notes = HttpNotes("https://notes.example", timeout=0.2)
+
+    def missing(method, url, json=None, params=None, timeout=None):
+        del method, url, json, params, timeout
+        return httpx.Response(404, json={"detail": "Not Found"})
+
+    monkeypatch.setattr(httpx, "request", missing)
+    found = notes.log("ab" * 8)
+    assert found.ok is False
+    assert found.message == "The notes service does not have this route yet."
+    assert found.notes == ()
+    assert "Not Found" not in found.message
+
+    calls = {"n": 0}
+
+    def retry(method, url, json=None, params=None, timeout=None):
+        del method, url, json, params, timeout
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise httpx.ConnectError("asleep")
+        return httpx.Response(200, json={"ok": True, "message": "Saved note."})
+
+    monkeypatch.setattr(httpx, "request", retry)
+    saved = notes.save("ab" * 8, 3, "keep")
+    assert calls["n"] == 2
+    assert saved.ok is True
+    assert saved.message == "Saved note."

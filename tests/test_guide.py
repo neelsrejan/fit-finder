@@ -439,6 +439,15 @@ def test_streamlit_app_walks_three_weeks(monkeypatch):
     assert "Closed 1" in resolved
     assert "Closed)" in resolved
     assert "Saving isn't turned on" not in resolved
+    _click(app, "Back").run()
+    assert not app.exception, app.exception
+    backed = _visible(app)
+    assert "Week 2 of 3" in backed
+    assert "This week's finding" in backed
+    next_button = next(button for button in app.button if button.label == "Next")
+    assert next_button.disabled is False
+    _click(app, "Next").run()
+    _click(app, "Show me").run()
     _click(app, "Finish").run()
     assert not app.exception, app.exception
     finished = _visible(app)

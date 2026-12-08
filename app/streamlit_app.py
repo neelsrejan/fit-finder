@@ -59,6 +59,7 @@ from fit_finder.tour.plain import (
     request_rows,
     review_banner,
     simulated_rows,
+    short_size_line,
     simulation_captions,
     size_advice_text,
     size_story,
@@ -376,7 +377,7 @@ def _power_bi_links() -> None:
 
 
 def _outcome(walk: dict) -> None:
-    st.write(size_advice_text(displayed_size(walk.get("prediction"), walk.get("metrics"))))
+    st.write(short_size_line(displayed_size(walk.get("prediction"), walk.get("metrics"))))
 
 
 _RENDER = {
@@ -537,7 +538,6 @@ def _load_tour() -> None:
     st.session_state.tour_banner_action = pending.banner_action
     st.session_state.tour_busy = False
     st.session_state.tour_finished = pending.finished
-    st.session_state.week_radio = f"Week {pending.week}. {week_by_number(pending.week).title}"
 
 
 def _note_store():
@@ -560,7 +560,7 @@ def _notes_api() -> HttpNotes:
 
 def _note_text(week_number: int, walk: dict) -> str:
     if week_number == 2:
-        return size_advice_text(displayed_size(walk.get("prediction"), walk.get("metrics")))[:500]
+        return short_size_line(displayed_size(walk.get("prediction"), walk.get("metrics")))[:500]
     if week_number >= 3:
         shown = displayed_simulation(walk["experiment"], walk["hm"])
         return (
@@ -571,34 +571,20 @@ def _note_text(week_number: int, walk: dict) -> str:
 
 
 def _render_week(number: int, walk: dict, guide: GuideState) -> None:
-    if number == 1:
-        if walk.get("backend") == "synthetic":
-            _banner(
-                review_banner(
-                    rows=int(walk["profile"]["rows"]),
-                    notes_connected=False,
-                    synthetic=True,
-                )
+    if number != 1:
+        return
+    if walk.get("backend") == "synthetic":
+        _banner(
+            review_banner(
+                rows=int(walk["profile"]["rows"]),
+                notes_connected=False,
+                synthetic=True,
             )
-        st.subheader("The question")
-        _scenario(guide)
-        st.subheader("The reviews")
-        _reviews(walk)
-    elif number == 2:
-        st.subheader("The size she is considering")
-        _size(walk)
-        st.subheader("The size call")
-        _call(walk)
-    elif number == 3:
-        st.subheader("Similar items")
-        _similar(walk)
-        st.subheader("Was the model any good")
-        _quality(walk)
-    else:
-        st.subheader("What is simulated")
-        _simulated(walk)
-        st.subheader("The recommendation")
-        _outcome(walk)
+        )
+    st.subheader("The question")
+    _scenario(guide)
+    st.subheader("The reviews")
+    _reviews(walk)
 
 
 def _save(state: TourState, week_number: int, walk: dict) -> None:
@@ -702,7 +688,7 @@ def _finish_screen(backend: str) -> None:
     guide = GuideState()
     with st.spinner(_loading(backend)):
         walk = _walk(guide, backend)
-    st.write(size_advice_text(displayed_size(walk.get("prediction"), walk.get("metrics"))))
+    st.write(short_size_line(displayed_size(walk.get("prediction"), walk.get("metrics"))))
     st.write(dollar_line(walk["experiment"]["illustrative_dollars"]))
     if st.button("Start again", key="restart", type="primary"):
         st.session_state.tour_talk = {}
@@ -845,7 +831,7 @@ def _visible_week(number: int, walk: dict, guide: GuideState, session_id: str) -
     st.subheader("What is simulated")
     _simulated(walk)
     st.subheader("The recommendation")
-    st.write(size_advice_text(displayed_size(walk.get("prediction"), walk.get("metrics"))))
+    st.write(short_size_line(displayed_size(walk.get("prediction"), walk.get("metrics"))))
     _notes_log(session_id)
 
 
@@ -891,7 +877,7 @@ def _week_flow(backend: str, state: TourState, guide: GuideState) -> None:
     back, done = st.columns(2)
     with back:
         if st.button("Back", key="tour-back"):
-            _mark_scroll(go_week(state, state.week - 1))
+            _mark_scroll(go_week(state, state.week - 1, keep_shown=True))
     with done:
         if st.button("Finish", key="finish", type="primary", disabled=not state.shown):
             if state.shown:

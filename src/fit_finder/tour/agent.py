@@ -327,7 +327,7 @@ def _grounded(facts: dict[str, Any], question: str, *, revealed: bool) -> str:
     week = int(facts.get("week") or 1)
     hidden = week <= 1 and (not revealed) and any(phrase in question.lower() for phrase in _HIDDEN_ASK)
     if week <= 1:
-        body = _claim_sentence(facts, question) or _chart_sentence(facts) or _later_week_line(facts)
+        body = _week_one_answer(facts, question)
     else:
         body = _later_week_answer(facts, question)
     if hidden:
@@ -335,39 +335,90 @@ def _grounded(facts: dict[str, Any], question: str, *, revealed: bool) -> str:
     return body
 
 
-def _later_week_answer(facts: dict[str, Any], question: str) -> str:
-    from fit_finder.tour.plain import size_advice_text
+def _asks_size(question: str) -> bool:
+    lowered = question.lower()
+    return any(word in lowered for word in ("size", "switch"))
 
-    if int(facts.get("week") or 1) >= 3:
-        return _simulation_answer(facts, question)
-    advice = size_advice_text(facts) if facts.get("known") else "The size she is holding is not on this page."
+
+def _asks_models(question: str) -> bool:
+    lowered = question.lower()
+    return any(word in lowered for word in ("model", "algorithm", "miss", "logistic", "lightgbm", "majority", "approach", "score"))
+
+
+def _week_one_answer(facts: dict[str, Any], question: str) -> str:
+    claim = _claim_sentence(facts, question)
+    if claim:
+        return claim
+    counted = _asked_count(facts, question)
+    if counted:
+        return counted
+    return _chart_sentence(facts) or _later_week_line(facts)
+
+
+def _asked_count(facts: dict[str, Any], question: str) -> str:
+    """A count question gets that count. A chart question still gets the bars."""
+    lowered = question.lower()
+    if not any(phrase in lowered for phrase in ("how many", "number of", "count of")):
+        return ""
+    if "review" in lowered and any(word in lowered for word in ("shopper", "customer")):
+        return ""
+    if any(word in lowered for word in ("shopper", "customer")) and "review" not in lowered:
+        shoppers = facts.get("shoppers")
+        if isinstance(shoppers, int):
+            return f"There are {shoppers:,} shoppers."
+    if "item" in lowered and "review" not in lowered and "word" not in lowered:
+        items = facts.get("items")
+        if isinstance(items, int):
+            return f"There are {items:,} items."
+    if "review" in lowered and not any(word in lowered for word in ("fit", "small", "large", "word", "chart")):
+        reviews = facts.get("reviews")
+        if isinstance(reviews, int):
+            return f"There are {reviews:,} reviews."
+    return ""
+
+
+def _approach_blurb(facts: dict[str, Any]) -> str:
     approaches = facts.get("approaches") or []
     bits = [
         (
             f"{row['name']} is {row['algorithm']}. "
-            f"Average miss {row['average_miss']}. Called correctly {row['called_correctly']}%."
+            f"Average miss {float(row['average_miss']):.2f}. Called correctly {row['called_correctly']}%."
         )
         for row in approaches
     ]
     picked = next((row["name"] for row in approaches if row.get("picked")), "")
     picked_bit = f" {picked} is the one this page uses." if picked else ""
-    scores = " ".join(bits)
-    return f"{scores}{picked_bit} {advice}".strip()
+    return f"{' '.join(bits)}{picked_bit}".strip()
+
+
+def _later_week_answer(facts: dict[str, Any], question: str) -> str:
+    from fit_finder.tour.plain import short_size_line, size_advice_text
+
+    if int(facts.get("week") or 1) >= 3:
+        return _simulation_answer(facts, question)
+    asked = question.strip()
+    if asked and _asks_size(asked):
+        return size_advice_text(facts) if facts.get("known") else "The size she is holding is not on this page."
+    blurb = _approach_blurb(facts)
+    if not asked and facts.get("known"):
+        return f"{blurb} {short_size_line(facts)}".strip()
+    if blurb:
+        return blurb
+    return short_size_line(facts) if facts.get("known") else "The size she is holding is not on this page."
 
 
 def _simulation_answer(facts: dict[str, Any], question: str) -> str:
-    from fit_finder.tour.plain import size_advice_text
+    from fit_finder.tour.plain import short_size_line
 
     lowered = question.lower()
+    if question.strip() and _asks_size(lowered) and "model" not in lowered and "suggestion" not in lowered:
+        return short_size_line(facts) if facts.get("known") else "The size she is holding is not on this page."
     claim = "suggestion" in lowered or "best" in lowered or "model" in lowered
     opening = "No. The suggestion group is a simulated arm, not the fit model's test score. " if claim else ""
     dollars = facts.get("dollars")
     money = f"${int(dollars):,}" if isinstance(dollars, (int, float)) and not isinstance(dollars, bool) else ""
     shoppers = facts.get("shoppers")
     shopper_bit = f"{int(shoppers):,} made-up shoppers" if isinstance(shoppers, int) else "made-up shoppers"
-    size = ""
-    if facts.get("known") or facts.get("ordered_size") is not None:
-        size = " " + size_advice_text(facts)
     return (
         f"{opening}"
         f"The simulated return rate is {facts.get('no_suggestion_percent')}% for the no-suggestion group "
@@ -375,7 +426,6 @@ def _simulation_answer(facts: dict[str, Any], question: str) -> str:
         f"The illustrative dollars for that gap are {money}. That is not store revenue. "
         f"The made-up purchase file, not H&M customers, shows {facts.get('similar_list_percent')}% "
         f"for the similar-item list and {facts.get('history_list_percent')}% for the purchase-history list."
-        f"{size}"
     )
 
 
@@ -492,7 +542,7 @@ def _repair(text: str, facts: dict[str, Any]) -> tuple[str | None, str]:
         if _dangling_quote(piece):
             dropped_cut = True
             continue
-        if not numbers_match(piece, facts) or _invented_chance(piece, facts):
+        if not numbers_match(piece, facts) or _invented_chance(piece, facts) or _size_certainty(piece, facts):
             dropped_number = True
             continue
         if _leaks_size_call(piece, facts):
@@ -566,9 +616,12 @@ def _invented_money(sentence: str, facts: dict[str, Any]) -> bool:
 def _invented_chance(sentence: str, facts: dict[str, Any]) -> bool:
     """Week 1 may quote the rounded bar shares. It may not invent another share.
 
-    Weeks 2 to 4 keep their own numbers, including a real confidence percent.
+    Week 3 quotes a figure only with its simulated, illustrative, or made-up label.
     """
-    if int(facts.get("week") or 1) != 1:
+    week = int(facts.get("week") or 1)
+    if week >= 3:
+        return _unlabeled_simulation(sentence, facts)
+    if week != 1:
         return False
     if _WORDED_SHARE.search(sentence):
         return True
@@ -579,6 +632,62 @@ def _invented_chance(sentence: str, facts: dict[str, Any]) -> bool:
     if _OUTCOME.search(sentence) and _PERCENT_WORD.search(sentence):
         return True
     return _invented_money(sentence, facts)
+
+
+def _quoted_week_three_figure(sentence: str, facts: dict[str, Any]) -> bool:
+    known: list[float] = []
+    for key in (
+        "no_suggestion_percent",
+        "suggestion_percent",
+        "similar_list_percent",
+        "history_list_percent",
+        "dollars",
+    ):
+        value = facts.get(key)
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            known.append(float(value))
+    if not known:
+        return False
+    values = [float(raw) for raw in _NUMBER.findall(_strip_thousands(sentence))]
+    return any(any(abs(value - item) <= 0.05 for item in known) for value in values)
+
+
+def _real_world_claim(sentence: str) -> bool:
+    """A claim that the simulated figure happened in the world.
+
+    'not store revenue' and 'not real' stay, because they are the label.
+    """
+    lowered = sentence.lower()
+    scrubbed = re.sub(
+        r"\b(?:not|no|never|isn't|isnt)\b(?:\s+\w+){0,4}\s+(?:real|actual|store revenue|h&m customers|guarantee|savings|save|saves)\b",
+        " ",
+        lowered,
+    )
+    return bool(
+        re.search(
+            r"\b(?:really|real|actual|would save|saves|savings|h&m customers|guarantee)\b",
+            scrubbed,
+        )
+    )
+
+
+def _unlabeled_simulation(sentence: str, facts: dict[str, Any]) -> bool:
+    """A week 3 figure needs its label, and it cannot be sold as a real result."""
+    if int(facts.get("week") or 1) < 3:
+        return False
+    if not _quoted_week_three_figure(sentence, facts):
+        return False
+    if _real_world_claim(sentence):
+        return True
+    lowered = sentence.lower()
+    return not any(label in lowered for label in ("simulated", "illustrative", "made-up", "made up"))
+
+
+def _size_certainty(sentence: str, facts: dict[str, Any]) -> bool:
+    """'The model is 78% sure' reads as confidence in the size."""
+    if int(facts.get("week") or 1) < 2:
+        return False
+    return bool(re.search(r"\bsure\b", sentence, re.I))
 
 
 def _leaks_size_call(sentence: str, facts: dict[str, Any] | None = None) -> bool:

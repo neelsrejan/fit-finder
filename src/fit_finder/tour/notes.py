@@ -467,7 +467,7 @@ def is_reserved_session(session_id: str) -> bool:
 class HttpNotes:
     """Notes through the Render API, which writes Neon. The page does not hold the database URL."""
 
-    def __init__(self, base: str, timeout: float = 8.0) -> None:
+    def __init__(self, base: str, timeout: float = 70.0) -> None:
         self.base = str(base or "").rstrip("/")
         self.timeout = float(timeout)
 
@@ -483,6 +483,8 @@ class HttpNotes:
         status, payload, problem = self._json("GET", "/tour/notes", None, params={"session_id": session_id})
         if problem:
             return NoteLog(False, problem, ())
+        if status == 404:
+            return NoteLog(False, "The notes service does not have this route yet.", ())
         rows = payload.get("notes") if isinstance(payload, dict) else None
         if status >= 400 or not isinstance(rows, list):
             detail = ""
@@ -513,15 +515,21 @@ class HttpNotes:
 
         if not self.base:
             return 0, {}, "The notes service did not answer."
-        try:
-            response = httpx.request(
-                method,
-                f"{self.base}{path}",
-                json=payload,
-                params=params,
-                timeout=self.timeout,
-            )
-        except Exception:
+        response = None
+        # A free Render instance can spend the first request waking up.
+        for _attempt in range(2):
+            try:
+                response = httpx.request(
+                    method,
+                    f"{self.base}{path}",
+                    json=payload,
+                    params=params,
+                    timeout=self.timeout,
+                )
+                break
+            except Exception:
+                response = None
+        if response is None:
             return 0, {}, "The notes service did not answer."
         try:
             body = response.json()

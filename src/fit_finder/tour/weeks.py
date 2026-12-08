@@ -109,14 +109,14 @@ def show_week(state: TourState) -> TourState:
     return replace(state, shown=True, busy=False)
 
 
-def go_week(state: TourState, number: int) -> TourState:
+def go_week(state: TourState, number: int, *, keep_shown: bool = False) -> TourState:
     last = last_week()
     number = 1 if number < 1 else last if number > last else number
     if number == state.week:
         return replace(state, busy=False)
     return TourState(
         week=number,
-        shown=False,
+        shown=state.shown if keep_shown else False,
         session_id=state.session_id,
         owner=state.owner,
         busy=False,

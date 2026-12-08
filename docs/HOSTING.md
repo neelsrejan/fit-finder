@@ -21,7 +21,7 @@ Checked on 2026-11-18 by downloading both gzip files and cleaning them in this r
 |---|---|---|---|
 | API | Render free web service (`render.yaml`) | $0, no credit card | Docker, public https URL, 750 instance hours a month. Sleeps after 15 idle minutes and wakes on the next request, about a minute. Hugging Face Docker Spaces now require a paid plan. Render's free Postgres expires after 30 days, so it is not the database. |
 | Review table and demo events | Neon Postgres free plan | $0, no credit card | 1 GB per project, does not expire, scales to zero. The cleaned table fits. Use the **direct** connection string (hostname without `-pooler`) because the loader uses `COPY`. |
-| Guided tour | Streamlit Community Cloud | $0, no credit card | Front end, from `main`, main file `streamlit_app.py`. Four weeks. Calls the Render API. Visitor notes use `FIT_FINDER_DATABASE_URL` in Streamlit secrets, not in git. |
+| Guided tour | Streamlit Community Cloud | $0, no credit card | Front end, from `main`, main file `streamlit_app.py`. Three weeks. Calls the Render API. Visitor notes go through that API, which writes Neon. The database URL stays on Render, not in the Streamlit app. |
 | Fixture page, learning site, CSV extracts, Power BI limitation page | GitHub Pages | $0 | The workflow publishes `academy/site` plus `demo-store`, the extracts, and the Power BI note. The fixture is what the extension reads. |
 | Dashboard | Power BI | see the limitation below | Still the analytics dashboard. The Streamlit tour is the hiring-manager walkthrough, not a substitute report. |
 
@@ -100,7 +100,7 @@ Do these in order. Stop when a step needs a value you have not created. Do not c
 7. **Streamlit Community Cloud** for the guided tour.
    - Where: [https://share.streamlit.io](https://share.streamlit.io), signed in with GitHub. Deploy this repository. Branch: `main`. Main file: `streamlit_app.py`.
    - Free: yes. Do not add a credit card. Paste secrets in the editor, not in git. Names are in `.streamlit/secrets.toml.example`.
-   - `FIT_FINDER_DATABASE_URL` is the same Neon URL the Render service uses. Without it, week notes say Neon is not configured. The public reviews still load through the API.
+   - Visitor notes go through the Render API. `FIT_FINDER_DATABASE_URL` stays on that service. Streamlit does not need it for notes. The public reviews still load through the API.
    - `FIT_FINDER_OWNER_PASSCODE` is optional. A match marks that browser session as the owner.
    - Power BI secrets stay empty unless a service principal exists. A free license cannot publish.
    - GitHub Actions secret `FIT_FINDER_DATABASE_URL` is what the Sunday cleanup job uses. It is separate from the Streamlit secret.
