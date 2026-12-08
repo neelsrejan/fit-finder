@@ -1361,3 +1361,118 @@ def test_notes_log_404_is_plain_and_a_timeout_is_retried_once(monkeypatch):
     assert calls["n"] == 2
     assert saved.ok is True
     assert saved.message == "Saved note."
+
+
+def _groq_text(body: str):
+    import httpx
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        del request
+        return httpx.Response(200, json={"choices": [{"message": {"content": body}}]})
+
+    return httpx.MockTransport(handler)
+
+
+def test_the_model_context_uses_plain_labels_and_whole_sizes(monkeypatch):
+    from fit_finder.tour.agent import _prompt, advise
+
+    facts = {
+        "week": 2,
+        "known": True,
+        "ordered_size": 8.0,
+        "neighbor_size": 6.0,
+        "fit_percent": 78,
+        "search_right_percent": 12.1,
+        "usual_right_percent": 24.7,
+        "change_supported": False,
+        "show_change": False,
+    }
+    system, user = _prompt(facts, "What size is she holding?", revealed=True)
+    assert "change_supported" not in system
+    assert "change_supported" not in user
+    assert "ordered_size" not in user
+    assert "8.0" not in user
+    assert "6.0" not in user
+    assert "held-out test supports a size change" in user
+    assert '"size she is holding": 8' in user
+    assert '"nearby size": 6' in user
+    monkeypatch.setenv("GROQ_API_KEY", "sk-test-key")
+    reply = advise(
+        facts,
+        "What size is she holding?",
+        transport=_groq_text("change_supported is false, so compare size 8.0 with size 6.0."),
+    )
+    assert "change_supported" not in reply.text
+    assert "8.0" not in reply.text
+    assert "6.0" not in reply.text
+    assert "held-out test supports a size change" in reply.text
+    assert "size 8" in reply.text
+    assert "size 6" in reply.text
+    kept = advise(
+        facts,
+        "Where does the search point?",
+        transport=_groq_text("A nearby search points at size 6."),
+    )
+    assert kept.fallback is False
+    assert kept.note == ""
+    assert "size 6" in kept.text
+
+
+def test_a_numbered_best_case_reply_does_not_claim_a_sentence_was_left_out(monkeypatch):
+    from fit_finder.tour.agent import advise
+
+    facts = {
+        "week": 3,
+        "shoppers": 8000,
+        "no_suggestion_percent": 32.9,
+        "suggestion_percent": 27.1,
+        "dollars": 4640,
+        "similar_list_percent": 57.5,
+        "history_list_percent": 10.0,
+    }
+    monkeypatch.setenv("GROQ_API_KEY", "sk-test-key")
+    draft = (
+        "1. No. The suggestion group is a simulated arm, not the fit model's test score. "
+        "2. The simulated return rate is 32.9% versus 27.1%. "
+        "3. The illustrative dollars are $4,640. That is not store revenue."
+    )
+    reply = advise(facts, "Suggestion group is the best case from the ml model", transport=_groq_text(draft))
+    assert reply.fallback is False
+    assert reply.note == ""
+    assert "left out" not in reply.note
+    assert "32.9%" in reply.text
+    assert "$4,640" in reply.text
+    invented = advise(
+        facts,
+        "Suggestion group is the best case from the ml model",
+        transport=_groq_text("1. The simulated return rate is 99%."),
+    )
+    assert invented.fallback is True
+    assert "left out" in invented.note
+    assert "99%" not in invented.text
+
+
+def test_the_week_two_finding_states_the_size_line(monkeypatch):
+    from fit_finder.tour.agent import advise
+
+    facts = {
+        "week": 2,
+        "known": True,
+        "ordered_size": 8.0,
+        "neighbor_size": 6.0,
+        "change_supported": False,
+        "show_change": False,
+        "fit_percent": 78,
+        "search_right_percent": 12.1,
+        "usual_right_percent": 24.7,
+    }
+    monkeypatch.setenv("GROQ_API_KEY", "sk-test-key")
+    reply = advise(
+        facts,
+        "",
+        transport=_groq_text("Simple score is the one this page uses."),
+        revealed=True,
+    )
+    assert reply.fallback is False
+    assert "Keep size 8" in reply.text
+    assert "8.0" not in reply.text

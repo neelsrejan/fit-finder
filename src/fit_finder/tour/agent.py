@@ -139,18 +139,23 @@ def advise(
         return AgentReply(grounded, True, _unavailable("empty content"))
     if key in draft or "GROQ_API_KEY" in draft:
         return AgentReply(grounded, True, REJECTED_NOTE)
-    repaired, reason = _repair(draft, facts)
+    repaired, reason, dropped = _repair(draft, facts)
     if repaired is None:
         return AgentReply(grounded, True, _drop_note(reason))
-    if repaired != draft.strip():
-        return AgentReply(repaired, True, _drop_note(reason))
-    return AgentReply(repaired, False, "")
+    shown = _with_week_two_finding(_present(repaired, facts), facts, asked)
+    if dropped:
+        return AgentReply(shown, True, _drop_note(reason))
+    return AgentReply(shown, False, "")
 
 
 def numbers_match(text: str, facts: dict[str, Any]) -> bool:
-    """Every number in the reply has to be one of the supplied figures."""
+    """Every number in the reply has to be one of the supplied figures.
+
+    A leading list number is not a figure. A size that is already in the
+    facts is not an invented figure.
+    """
     allowed = _allowed_numbers(facts)
-    cleaned = _strip_thousands(text)
+    cleaned = _strip_list_marks(_strip_thousands(text))
     for raw in _NUMBER.findall(cleaned):
         value = float(raw)
         if not any(abs(value - known) <= 0.05 for known in allowed):
@@ -499,13 +504,7 @@ def _sentences(text: str) -> list[str]:
             continue
         buf.append(char)
         if not quoted and char in ".!?":
-            if (
-                char == "."
-                and index > 0
-                and index + 1 < len(raw)
-                and raw[index - 1].isdigit()
-                and raw[index + 1].isdigit()
-            ):
+            if char == "." and (_keeps_the_period(raw, index)):
                 continue
             piece = "".join(buf).strip()
             if piece:
@@ -529,7 +528,7 @@ def _drop_note(reason: str) -> str:
     return REJECTED_NOTE
 
 
-def _repair(text: str, facts: dict[str, Any]) -> tuple[str | None, str]:
+def _repair(text: str, facts: dict[str, Any]) -> tuple[str | None, str, bool]:
     kept: list[str] = []
     dropped_number = False
     dropped_cut = False
@@ -538,6 +537,8 @@ def _repair(text: str, facts: dict[str, Any]) -> tuple[str | None, str]:
         if not piece:
             continue
         if all(char in {".", "!", "?", '"', "“", "”", "'"} for char in piece):
+            continue
+        if _list_only(piece):
             continue
         if _dangling_quote(piece):
             dropped_cut = True
@@ -556,8 +557,8 @@ def _repair(text: str, facts: dict[str, Any]) -> tuple[str | None, str]:
     else:
         reason = "number"
     if not kept:
-        return None, reason
-    return " ".join(kept), reason
+        return None, reason, True
+    return " ".join(kept), reason, dropped_number or dropped_cut
 
 
 def _share_percents(facts: dict[str, Any]) -> set[float]:
@@ -758,7 +759,7 @@ def _allowed_sizes(facts: dict[str, Any]) -> set[float]:
     page = shopper.get("size_on_page") if isinstance(shopper, dict) else None
     if isinstance(page, (int, float)) and not isinstance(page, bool):
         found.add(float(page))
-    for key in ("ordered_size", "suggested_size"):
+    for key in ("ordered_size", "neighbor_size", "suggested_size"):
         value = facts.get(key)
         if isinstance(value, (int, float)) and not isinstance(value, bool):
             found.add(float(value))
@@ -784,14 +785,119 @@ def _prompt(facts: dict[str, Any], question: str, *, revealed: bool) -> tuple[st
             "If they make a claim, say whether it is true and cite the numbers in the context. "
             "Use the printed percentages and the whole-dollar amount. "
             "Do not add extra decimal places. "
-            "Recommend a different size only when change_supported is true. "
-            "When change_supported is false, say to keep the size she is holding and cite the two held-out rates. "
+            "Recommend a different size only when the context says the held-out test supports a size change. "
+            "When it does not, say to keep the size she is holding as a whole number and cite the two held-out rates. "
+            "Write a size as a whole number. "
             "Say whether a figure is simulated, illustrative, or a made-up file when the context says so. "
             "The suggestion group is a simulated arm, not the fit model's test score. "
-            "Do not mention an API key or a file path."
+            "Do not mention a field name, an API key, or a file path."
         )
-    payload = {"context": facts, "question": question or "What does the chart show?"}
+    payload = {"context": _plain_tree(facts), "question": question or "What does the chart show?"}
     return system, json.dumps(payload)
+
+
+_FIELD_LABELS = {
+    "change_supported": "held-out test supports a size change",
+    "show_change": "page shows a size change",
+    "ordered_size": "size she is holding",
+    "neighbor_size": "nearby size",
+    "suggested_size": "size to recommend",
+    "fit_percent": "percent of chance on fit",
+    "search_right_percent": "nearby-size search right percent",
+    "usual_right_percent": "usual fit size right percent",
+    "size_on_page": "size on the page",
+    "height_in": "height in inches",
+    "average_miss": "average miss",
+    "called_correctly": "called correctly percent",
+    "no_suggestion_percent": "no-suggestion group percent",
+    "suggestion_percent": "suggestion group percent",
+    "similar_list_percent": "similar-item list percent",
+    "history_list_percent": "purchase-history list percent",
+    "cost_per_return": "dollars per return",
+    "reviews_per_shopper": "reviews per shopper",
+    "reviews_minus_shoppers": "reviews minus shoppers",
+    "fit_per_small": "fit reviews per small review",
+    "fit_per_large": "fit reviews per large review",
+    "small_per_large": "small reviews per large review",
+}
+_SIZE_FIELDS = frozenset({"ordered_size", "neighbor_size", "suggested_size", "size_on_page"})
+_SNAKE = re.compile(r"\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b")
+_LIST_MARK = re.compile(r"(?:^|\n)\s*(?:\d{1,2}[.)]|\(\d{1,2}\))\s+")
+_LIST_ONLY = re.compile(r"\(?\d{1,2}[.)]?")
+
+
+def _plain_key(key: str) -> str:
+    if key in _FIELD_LABELS:
+        return _FIELD_LABELS[key]
+    if "_" in key:
+        return key.replace("_", " ")
+    return key
+
+
+def _plain_tree(value: Any, key: str | None = None) -> Any:
+    """Labels and whole sizes for the model. The page still uses the original facts."""
+    if isinstance(value, dict):
+        return {_plain_key(str(child_key)): _plain_tree(child, str(child_key)) for child_key, child in value.items()}
+    if isinstance(value, list):
+        return [_plain_tree(child, key) for child in value]
+    if isinstance(value, float) and key in _SIZE_FIELDS and value.is_integer():
+        return int(value)
+    return value
+
+
+def _present(text: str, facts: dict[str, Any]) -> str:
+    """Hide a field name the model copied, and write a known size as a whole number."""
+    shown = _SNAKE.sub(lambda match: _plain_key(match.group(0)), text)
+    sizes = _allowed_sizes(facts)
+
+    def whole(match: re.Match[str]) -> str:
+        number = float(match.group(1))
+        if any(abs(number - known) <= 0.05 for known in sizes):
+            return str(int(number))
+        return match.group(0)
+
+    return re.sub(r"\b(\d+)\.0\b", whole, shown)
+
+
+def _with_week_two_finding(text: str, facts: dict[str, Any], question: str) -> str:
+    """The week 2 finding states the size line the page already computed."""
+    if int(facts.get("week") or 0) != 2 or question.strip() or not facts.get("known"):
+        return text
+    if "keep size" in text.lower() or "change size" in text.lower():
+        return text
+    from fit_finder.tour.plain import short_size_line
+
+    line = short_size_line(facts)
+    if not line or line in text:
+        return text
+    return f"{text.rstrip()} {line}".strip()
+
+
+def _strip_list_marks(text: str) -> str:
+    return _LIST_MARK.sub(" ", text)
+
+
+def _list_only(piece: str) -> bool:
+    return bool(_LIST_ONLY.fullmatch(piece.strip()))
+
+
+def _keeps_the_period(raw: str, index: int) -> bool:
+    """A decimal stays inside the sentence. So does '1. The rate'."""
+    if index <= 0 or index + 1 >= len(raw):
+        return False
+    if raw[index - 1].isdigit() and raw[index + 1].isdigit():
+        return True
+    if not raw[index + 1].isspace():
+        return False
+    start = index
+    while start > 0 and raw[start - 1].isdigit():
+        start -= 1
+    if start == index or index - start > 2:
+        return False
+    if start > 0 and not raw[start - 1].isspace():
+        return False
+    rest = raw[index + 1:].lstrip()
+    return bool(rest) and rest[0].isalpha()
 
 
 def _strip_thousands(text: str) -> str:
