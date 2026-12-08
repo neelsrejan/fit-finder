@@ -1,6 +1,6 @@
 # UX review
 
-Bar: a hiring manager can finish four weeks without learning the project vocabulary. One filled button moves the story. Save, Show me, and Resolve are outlined.
+Bar: a hiring manager can finish the three-week tour without learning the project vocabulary. One filled button moves the story. Save, Show me, and Resolve are outlined.
 
 ## Before
 
@@ -10,7 +10,7 @@ The page was eight steps with Next, Back, a step list, and a Free explore toggle
 
 | Issue | Fix | File |
 |---|---|---|
-| Eight steps, and the reader had to invent which button moved the story | Four weeks. Progress bar. One filled Next button. Show me is outlined | `app/streamlit_app.py`, `src/fit_finder/tour/weeks.py`, `src/fit_finder/tour/chrome.py` |
+| Eight steps, and the reader had to invent which button moved the story | Three weeks. Progress bar. One filled Next button. Show me is outlined. Notes go through the Render API | `app/streamlit_app.py`, `src/fit_finder/tour/weeks.py`, `src/fit_finder/tour/chrome.py` |
 | Caption text used Streamlit's faded default | Caption color is `#1C2830` on `#F7F5F2`, and the banner is white on `#0B3A5B` | `src/fit_finder/tour/chrome.py` |
 | Log loss could be read as a label instead of a number | The number stays `0.6925`. The gloss is the next sentence | `src/fit_finder/tour/gloss.py` |
 | A save or passcode message could still show on the next week | The banner stores its week. Another week reads it as empty | `src/fit_finder/tour/weeks.py` |

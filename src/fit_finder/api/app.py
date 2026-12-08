@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import json
 import os
+import re
+from datetime import datetime, timezone
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
@@ -15,6 +17,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fit_finder.api.schemas import (
     EventRequest,
     EventResponse,
+    NoteClose,
+    NoteCreate,
     RecommendItem,
     RecommendRequest,
     RecommendResponse,
@@ -27,6 +31,17 @@ from fit_finder.hm.adapter import public_hosting_block_reason
 from fit_finder.model.predict import load_bundle, predict_one
 from fit_finder.recommend.rank import rank_items
 from fit_finder.store import HostedStoreError, append_hosted_event, read_hosted_events, review_stats
+from fit_finder.tour.notes import (
+    MemoryStore,
+    NeonNotes,
+    connect_neon,
+    list_visit,
+    resolve_session,
+    save_note,
+)
+from fit_finder.tour.weeks import last_week
+
+_VISITOR_SESSION = re.compile(r"^[0-9a-f]{16}$")
 
 app = FastAPI(
     title="fit-finder",
@@ -228,6 +243,89 @@ def list_events(limit: int = Query(default=20, ge=1, le=100)) -> dict:
         "simulated": False,
         "note": "This file is local to the process and is wiped when a free web instance sleeps. Set FIT_FINDER_DATABASE_URL for durable demo events.",
     }
+
+
+def _notes_store():
+    """Neon when the service has the database URL. A local memory store is refused once PORT is set."""
+    custom = _state.get("notes")
+    if custom is not None:
+        return custom
+    settings = _state.get("settings") or load_settings()
+    if settings.database_url:
+        return NeonNotes(lambda: connect_neon(settings.database_url))
+    if os.environ.get("FIT_FINDER_NOTES_MEMORY") == "1" and not os.environ.get("PORT"):
+        return _state.setdefault("memory_notes", MemoryStore())
+    return None
+
+
+def _visitor_session(session_id: str) -> str:
+    text = (session_id or "").strip().lower()
+    if not _VISITOR_SESSION.fullmatch(text):
+        raise HTTPException(status_code=400, detail="This visit has no session yet.")
+    return text
+
+
+def _ready_notes():
+    store = _notes_store()
+    if store is None:
+        raise HTTPException(status_code=503, detail="Notes are not connected on this service.")
+    if hasattr(store, "ensure"):
+        try:
+            store.ensure()
+        except Exception:
+            raise HTTPException(status_code=503, detail="Notes are not connected on this service.") from None
+    return store
+
+
+@app.post("/tour/notes")
+def create_note(body: NoteCreate) -> dict:
+    store = _ready_notes()
+    session_id = _visitor_session(body.session_id)
+    if body.week < 1 or body.week > last_week():
+        raise HTTPException(status_code=400, detail="That week is not on this tour.")
+    text = " ".join(body.body.split())
+    if not text:
+        raise HTTPException(status_code=400, detail="The note was empty.")
+    result = save_note(
+        store,
+        session_id=session_id,
+        week=int(body.week),
+        body=text[:500],
+        owner=False,
+        session_writes=int(store.count_session(session_id)),
+        now=datetime.now(timezone.utc),
+    )
+    return {"ok": result.ok, "message": result.message}
+
+
+@app.get("/tour/notes")
+def read_notes(session_id: str = Query()) -> dict:
+    store = _ready_notes()
+    visitor = _visitor_session(session_id)
+    rows = []
+    for note in list_visit(store, visitor):
+        rows.append(
+            {
+                "week": note.week,
+                "body": note.body,
+                "closed": note.closed_at is not None,
+            }
+        )
+    return {"notes": rows}
+
+
+@app.post("/tour/notes/resolve")
+def close_notes(body: NoteClose) -> dict:
+    store = _ready_notes()
+    session_id = _visitor_session(body.session_id)
+    result = resolve_session(
+        store,
+        session_id=session_id,
+        owner=False,
+        session_writes=int(store.count_session(session_id)),
+        now=datetime.now(timezone.utc),
+    )
+    return {"ok": result.ok, "message": result.message}
 
 
 @app.get("/limits")

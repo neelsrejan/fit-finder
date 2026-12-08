@@ -75,3 +75,13 @@ class EventResponse(BaseModel):
     accepted: bool
     event_id: str
     simulated: bool
+
+
+class NoteCreate(BaseModel):
+    session_id: str
+    week: int = Field(ge=1, le=12)
+    body: str = Field(min_length=1, max_length=500)
+
+
+class NoteClose(BaseModel):
+    session_id: str

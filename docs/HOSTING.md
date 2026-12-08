@@ -21,7 +21,7 @@ Checked on 2026-11-18 by downloading both gzip files and cleaning them in this r
 |---|---|---|---|
 | API | Render free web service (`render.yaml`) | $0, no credit card | Docker, public https URL, 750 instance hours a month. Sleeps after 15 idle minutes and wakes on the next request, about a minute. Hugging Face Docker Spaces now require a paid plan. Render's free Postgres expires after 30 days, so it is not the database. |
 | Review table and demo events | Neon Postgres free plan | $0, no credit card | 1 GB per project, does not expire, scales to zero. The cleaned table fits. Use the **direct** connection string (hostname without `-pooler`) because the loader uses `COPY`. |
-| Guided tour | Streamlit Community Cloud | $0, no credit card | Front end, from `main`, main file `streamlit_app.py`. Four weeks. Calls the Render API. Visitor notes use `FIT_FINDER_DATABASE_URL` in Streamlit secrets, not in git. |
+| Guided tour | Streamlit Community Cloud | $0, no credit card | Front end, from `main`, main file `streamlit_app.py`. Three weeks. Calls the Render API. Visitor notes go through that API, which writes Neon. The database URL stays on Render, not in the Streamlit app. |
 | Fixture page, learning site, CSV extracts, Power BI limitation page | GitHub Pages | $0 | The workflow publishes `academy/site` plus `demo-store`, the extracts, and the Power BI note. The fixture is what the extension reads. |
 | Dashboard | Power BI | see the limitation below | Still the analytics dashboard. The Streamlit tour is the hiring-manager walkthrough, not a substitute report. |
 
@@ -43,7 +43,7 @@ Closest free path: the CSV extracts are in `analytics/extracts/` and the Pages w
 
 The API is live at `https://fit-finder-27yw.onrender.com` on Render's free plan. It reads the Neon table of 275,334 public UCSD reviews. OpenAPI is `https://fit-finder-27yw.onrender.com/docs`.
 
-The front door is the Streamlit walkthrough. Locally that is `streamlit run streamlit_app.py`. On Streamlit Community Cloud it is the URL printed after a deploy from `main` (main file `streamlit_app.py`). The tour is four weeks. Week 1 is the question and the reviews. Week 2 is the size call. Week 3 is similar items and whether the model was any good. Week 4 is what is simulated, the recommendation, and Resolve. The layout audit is `docs/UI_AUDIT.md`. The week-by-week review is `docs/ui/UX_REVIEW.md`.
+The front door is the Streamlit walkthrough. Locally that is `streamlit run streamlit_app.py`. On Streamlit Community Cloud it is the URL printed after a deploy from `main` (main file `streamlit_app.py`). The tour is three weeks. Week 1 is the question and the reviews. Week 2 is the three scores and the size decision. Week 3 is what is simulated, the recommendation, and Resolve. Notes are written through the Render API into Neon. The layout audit is `docs/UI_AUDIT.md`. The week-by-week review is `docs/ui/UX_REVIEW.md`.
 
 1. Open the Streamlit tour and walk the eight steps. The first request after a quiet stretch says it is waking the free server (~1 min), because the free Render instance sleeps after 15 idle minutes. If that call fails, the tour shows the committed public-review artifact and says so. It does not pretend the synthetic fixture is Neon.
 2. The fixture page remains `https://neelsrejan.github.io/fit-finder/demo/`. The extension reads that page. It is not the tour.
@@ -100,7 +100,7 @@ Do these in order. Stop when a step needs a value you have not created. Do not c
 7. **Streamlit Community Cloud** for the guided tour.
    - Where: [https://share.streamlit.io](https://share.streamlit.io), signed in with GitHub. Deploy this repository. Branch: `main`. Main file: `streamlit_app.py`.
    - Free: yes. Do not add a credit card. Paste secrets in the editor, not in git. Names are in `.streamlit/secrets.toml.example`.
-   - `FIT_FINDER_DATABASE_URL` is the same Neon URL the Render service uses. Without it, week notes say Neon is not configured. The public reviews still load through the API.
+   - Visitor notes go through the Render API. `FIT_FINDER_DATABASE_URL` stays on that service. Streamlit does not need it for notes. The public reviews still load through the API.
    - `FIT_FINDER_OWNER_PASSCODE` is optional. A match marks that browser session as the owner.
    - Power BI secrets stay empty unless a service principal exists. A free license cannot publish.
    - GitHub Actions secret `FIT_FINDER_DATABASE_URL` is what the Sunday cleanup job uses. It is separate from the Streamlit secret.

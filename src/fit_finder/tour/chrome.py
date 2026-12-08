@@ -15,8 +15,8 @@ ACCENT = "#0B3A5B"
 PRIMARY_KEY = "week-next"
 
 
-def progress_caption(week: int, title: str) -> str:
-    return f"Week {int(week)} of 4. {title}."
+def progress_caption(week: int, title: str, total: int) -> str:
+    return f"Week {int(week)} of {int(total)}. {title}."
 
 
 def accent_css() -> str:
