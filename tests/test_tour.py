@@ -1452,6 +1452,56 @@ def test_a_numbered_best_case_reply_does_not_claim_a_sentence_was_left_out(monke
     assert "99%" not in invented.text
 
 
+def test_size_guidance_is_only_on_size_questions(monkeypatch):
+    from fit_finder.tour.agent import _prompt, advise
+
+    facts = {
+        "week": 3,
+        "shoppers": 8000,
+        "no_suggestion_percent": 32.9,
+        "suggestion_percent": 27.1,
+        "dollars": 4640,
+        "similar_list_percent": 57.5,
+        "history_list_percent": 10.0,
+        "known": True,
+        "ordered_size": 8.0,
+        "neighbor_size": 6.0,
+        "fit_percent": 78,
+        "search_right_percent": 12.1,
+        "usual_right_percent": 24.7,
+        "change_supported": False,
+        "show_change": False,
+    }
+    best = "Suggestion group is the best case from the ml model"
+    system, user = _prompt(facts, best, revealed=True)
+    assert "as a whole number" not in system
+    assert "as a whole number" not in user
+    assert "Do not add a size recommendation." in system
+    assert "size she is holding" not in user
+    assert "12.1" not in user
+    assert "24.7" not in user
+    assert "32.9" in user
+    size_system, size_user = _prompt(facts, "What size should she keep?", revealed=True)
+    assert "as a whole number" not in size_system
+    assert "as a whole number" not in size_user
+    assert "Keep size 8." in size_system
+    assert "size she is holding" in size_user
+
+    monkeypatch.setenv("GROQ_API_KEY", "sk-test-key")
+    reply = advise(
+        facts,
+        best,
+        transport=_groq_text(
+            "No. The suggestion group is a simulated arm, not the fit model's test score. "
+            "The simulated return rate is 32.9% versus 27.1%."
+        ),
+    )
+    assert reply.fallback is False
+    assert "Keep size" not in reply.text
+    assert "12.1" not in reply.text
+    assert "24.7" not in reply.text
+
+
 def test_the_week_two_finding_states_the_size_line(monkeypatch):
     from fit_finder.tour.agent import advise
 

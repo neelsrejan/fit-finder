@@ -345,6 +345,10 @@ def _asks_size(question: str) -> bool:
     return any(word in lowered for word in ("size", "switch"))
 
 
+def _asks_size_or_fit(question: str) -> bool:
+    return bool(re.search(r"\b(size|sizes|switch|fit|fitting)\b", question or "", re.I))
+
+
 def _asks_models(question: str) -> bool:
     lowered = question.lower()
     return any(word in lowered for word in ("model", "algorithm", "miss", "logistic", "lightgbm", "majority", "approach", "score"))
@@ -766,6 +770,28 @@ def _allowed_sizes(facts: dict[str, Any]) -> set[float]:
     return found
 
 
+_SIZE_CONTEXT_KEYS = frozenset(
+    {
+        "known",
+        "ordered_size",
+        "neighbor_size",
+        "fit_percent",
+        "search_right_percent",
+        "usual_right_percent",
+        "change_supported",
+        "show_change",
+        "suggested_size",
+    }
+)
+
+
+def _facts_for_model(facts: dict[str, Any], question: str) -> dict[str, Any]:
+    """Size rates stay out of the model context unless the question is about size or fit."""
+    if _asks_size_or_fit(question):
+        return facts
+    return {key: value for key, value in facts.items() if key not in _SIZE_CONTEXT_KEYS}
+
+
 def _prompt(facts: dict[str, Any], question: str, *, revealed: bool) -> tuple[str, str]:
     if int(facts.get("week") or 1) <= 1:
         system = (
@@ -785,14 +811,24 @@ def _prompt(facts: dict[str, Any], question: str, *, revealed: bool) -> tuple[st
             "If they make a claim, say whether it is true and cite the numbers in the context. "
             "Use the printed percentages and the whole-dollar amount. "
             "Do not add extra decimal places. "
-            "Recommend a different size only when the context says the held-out test supports a size change. "
-            "When it does not, say to keep the size she is holding as a whole number and cite the two held-out rates. "
-            "Write a size as a whole number. "
             "Say whether a figure is simulated, illustrative, or a made-up file when the context says so. "
             "The suggestion group is a simulated arm, not the fit model's test score. "
             "Do not mention a field name, an API key, or a file path."
         )
-    payload = {"context": _plain_tree(facts), "question": question or "What does the chart show?"}
+        if _asks_size_or_fit(question):
+            ordered = facts.get("ordered_size")
+            keep = (
+                f"Keep size {float(ordered):g}."
+                if isinstance(ordered, (int, float)) and not isinstance(ordered, bool)
+                else "Keep size 8."
+            )
+            system += (
+                " If the context says a size change is supported, name the new size. "
+                f"If it is not, answer '{keep}'"
+            )
+        else:
+            system += " Answer the question asked. Do not add a size recommendation."
+    payload = {"context": _plain_tree(_facts_for_model(facts, question)), "question": question or "What does the chart show?"}
     return system, json.dumps(payload)
 
 
