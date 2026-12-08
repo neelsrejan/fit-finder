@@ -1,6 +1,10 @@
 # fit-finder
 
-Apparel size-and-fit recommendation prototype. It predicts whether a reviewed size will come back as small, fit, or large, with a calibrated confidence, and it ranks similar items by historical fit rate. A guided Streamlit tour walks a hiring manager through one size decision. A FastAPI service and a fixture page deliver the score. A Power BI build guide sits on top of held-out scores and a simulated shopper experiment. Hosting is in `docs/HOSTING.md`. The layout audit is `docs/UI_AUDIT.md`.
+A one-page readout for a retailer question: should we use shopper fit ratings to cut returns? The page scores public fit reviews (small, fit, or large) with a majority baseline, a calibrated logistic regression, and a calibrated LightGBM. A bad-fit review is a proxy return rate (bad-fit reviews: small or large), not a counted return. A FastAPI service scores one row. A Power BI build guide sits on the held-out scores and the design mock. Hosting is in `docs/HOSTING.md`.
+
+## Scope change (Dec 2026)
+
+The page is one Streamlit screen, in this order: the question, data quality, a data explorer, the three models, confusion matrices, permutation importance, editable assumptions, an A/B/C design mock, a recommendation, and an agent grounded in those numbers. There is no shopper persona and no size call. The purchase ranker and the purchase-history adapter live in `archive/` and are not imported by the app or the tests. Group A sends no warning. Group B warns from the logistic model and group C from LightGBM when P(small)+P(large) is at least the threshold. The banner on that section is "Design mock, not live traffic".
 
 This is a public portfolio project for product, program, and analytics roles. It has not been used by shoppers, and it has not run on a retail site.
 
@@ -8,14 +12,14 @@ This is a public portfolio project for product, program, and analytics roles. It
 
 Real, from the public UCSD Rent the Runway and ModCloth fit reviews, scored on a held-out split:
 
-- Fit-class log loss, accuracy, macro F1, and calibration error.
-- Directional accuracy of the size suggestion.
-- Content-ranker hit rate on held-out reviews that said the item fit.
+- Fit-class log loss, accuracy, macro F1, calibration error, confusion matrices, and permutation importance.
+- Missing shares by retailer, and the Rent the Runway rating gap between fit and bad-fit reviews.
+- The held-out bad-fit share that group A uses as its proxy return rate (bad-fit reviews: small or large).
 
-Simulated, and labeled as simulated wherever the number appears:
+Design mock, not live traffic:
 
-- Shopper sessions, clicks, the recommendations-versus-none experiment, and the illustrative dollar figure.
-- The H&M comparison, which runs on a synthetic purchase fixture. The Kaggle file is not downloaded. Its license is non-commercial and academic research, with no redistribution, so the public API does not serve it.
+- Groups B and C, which warn from calibrated probabilities on the same held-out rows.
+- Dollar savings, which use the assumption knobs on the page.
 
 The model does not predict returns. Those datasets do not have a return flag. "Fit" is the reviewer's word.
 
@@ -33,9 +37,9 @@ flowchart LR
   catalog[Item catalog aggregate] --> api
   clean --> neon[Neon free Postgres]
   api --> page[GitHub Pages fixture]
-  api --> guide[Streamlit walkthrough]
+  choice --> guide[Streamlit readout]
   api --> ext[Chrome extension on the fixture]
-  sim[Simulated shoppers] --> extracts[Power BI extracts on Pages]
+  replay[Held-out warning replay] --> extracts[Power BI extracts on Pages]
   choice --> extracts
 ```
 
@@ -49,13 +53,7 @@ python -m pytest
 streamlit run streamlit_app.py
 ```
 
-The app is a three-week tour. Each week has a one-sentence intro, one Show me button, and one filled Next button. Next is the only filled button. Show me, Save, and Resolve are outlined.
-
-1. Week 1. The question, then The reviews. The reviews are on the page when it loads. Show me reveals the finding.
-2. Week 2. Similar items, then Was the model any good, then The size she is holding. A size change is on the page only when the held-out test supports it.
-3. Week 3. What is simulated, then The recommendation, then Notes from this visit. Resolve closes this visit's notes. It does not spend the daily save budget.
-
-Save writes a row through the Render API into Neon. The page lists the notes from this visit and no other visit. A Sunday job deletes visitor notes older than seven days. The Streamlit app does not need the database URL for that write. If the API has no database URL, the page says notes are not connected.
+The app is one page. It opens on the question, then data quality, the data explorer, the three models, the confusion matrices, feature importance, the assumptions, the A/B/C design mock, the recommendation, and the agent. The agent answers from the numbers on the page. The page does not call a size.
 
 `fit-finder-api` is still the service. It listens on `127.0.0.1:8000` when `PORT` is unset. The tour calls `FIT_FINDER_PUBLIC_API_URL` when that is set, otherwise the origin in `deploy/public.json` (`https://fit-finder-27yw.onrender.com`). `FIT_FINDER_GUIDE_BACKEND=public_artifact` stays on the committed files. `FIT_FINDER_GUIDE_BACKEND=synthetic` is the CI fixture, and the banner says so. The synthetic fixture is not the hosted table.
 

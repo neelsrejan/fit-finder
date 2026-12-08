@@ -14,13 +14,13 @@ def test_model_card_uses_the_held_out_log_loss():
     loss = f"{metrics['test'][chosen]['log_loss']:.4f}"
     card = (ROOT / "docs" / "MODEL_CARD.md").read_text()
     assert loss in card
-    assert "lost to" in card
+    assert "confusion matrix" in card.lower()
 
 
 def test_eval_report_labels_the_simulation():
     report = (ROOT / "docs" / "EVAL_REPORT.md").read_text()
-    assert "SIMULATED" in report
-    assert "not downloaded" in report
+    assert "Design mock, not live traffic" in report
+    assert "proxy return rate (bad-fit reviews: small or large)" in report
 
 
 def test_data_card_matches_the_profile():

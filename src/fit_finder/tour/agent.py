@@ -305,7 +305,7 @@ def _week_three_context(walk: dict[str, Any]) -> dict[str, Any]:
         "history_list_percent": shown["history_list_percent"],
         "charts": [
             {
-                "title": "Simulated return rate by group",
+                "title": "Proxy return rate (bad-fit reviews: small or large) by group",
                 "kind": "Simulated",
                 "categories": ["No-suggestion group", "Suggestion group"],
                 "counts": [shown["no_suggestion_percent"], shown["suggestion_percent"]],
@@ -430,10 +430,10 @@ def _simulation_answer(facts: dict[str, Any], question: str) -> str:
     shopper_bit = f"{int(shoppers):,} made-up shoppers" if isinstance(shoppers, int) else "made-up shoppers"
     return (
         f"{opening}"
-        f"The simulated return rate is {facts.get('no_suggestion_percent')}% for the no-suggestion group "
+        f"The proxy return rate (bad-fit reviews: small or large) is {facts.get('no_suggestion_percent')}% for the no-suggestion group "
         f"and {facts.get('suggestion_percent')}% for the suggestion group, on {shopper_bit}. "
         f"The illustrative dollars for that gap are {money}. That is not store revenue. "
-        f"The made-up purchase file, not H&M customers, shows {facts.get('similar_list_percent')}% "
+        f"The made-up purchase file, not store customers, shows {facts.get('similar_list_percent')}% "
         f"for the similar-item list and {facts.get('history_list_percent')}% for the purchase-history list."
     )
 

@@ -15,12 +15,24 @@ import pandas as pd
 from sklearn.compose import ColumnTransformer
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import accuracy_score, f1_score, log_loss
+from sklearn.metrics import (
+    accuracy_score,
+    confusion_matrix,
+    f1_score,
+    log_loss,
+    precision_recall_fscore_support,
+)
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
 from fit_finder.model.baselines import CLASSES, MajorityBaseline
-from fit_finder.model.features import CATEGORICAL_FEATURES, NUMERIC_FEATURES, add_features, item_reference
+from fit_finder.model.features import (
+    CATEGORICAL_FEATURES,
+    MODEL_COLUMNS,
+    NUMERIC_FEATURES,
+    add_features,
+    item_reference,
+)
 from fit_finder.model.split import assign_split
 
 try:
@@ -145,6 +157,51 @@ def _category_accuracy(frame: pd.DataFrame, pred: np.ndarray) -> list[dict]:
     return rows
 
 
+def class_report(y_true: np.ndarray, proba: np.ndarray) -> dict:
+    """Confusion matrix and per-class precision, recall, and F1. Rows are the true class."""
+    pred = np.array(CLASSES)[np.argmax(proba, axis=1)]
+    labels = list(CLASSES)
+    matrix = confusion_matrix(y_true, pred, labels=labels).tolist()
+    precision, recall, f1, support = precision_recall_fscore_support(
+        y_true, pred, labels=labels, average=None, zero_division=0
+    )
+    per_class = {}
+    for index, name in enumerate(labels):
+        per_class[name] = {
+            "precision": float(precision[index]),
+            "recall": float(recall[index]),
+            "f1": float(f1[index]),
+            "support": int(support[index]),
+        }
+    return {"matrix": matrix, "n": int(np.sum(matrix)), "per_class": per_class}
+
+
+def permutation_importance(model, pre: ColumnTransformer, frame: pd.DataFrame, y_true: np.ndarray, repeats: int = 3) -> list[dict]:
+    """Increase in test log loss when each feature is shuffled. Higher means the model uses it more."""
+    base = frame.loc[:, list(MODEL_COLUMNS)].reset_index(drop=True)
+    y_true = np.asarray(y_true)
+
+    def loss_of(table: pd.DataFrame) -> float:
+        proba = _align(model, model.predict_proba(_matrix(pre, table, fit=False)))
+        lex = sorted(CLASSES)
+        column = [list(CLASSES).index(name) for name in lex]
+        return float(log_loss(y_true, proba[:, column], labels=lex))
+
+    baseline = loss_of(base)
+    rng = np.random.default_rng(7)
+    rows = []
+    for feature in MODEL_COLUMNS:
+        increases = []
+        values = base[feature].to_numpy().copy()
+        for _ in range(repeats):
+            shuffled = base.copy()
+            shuffled[feature] = rng.permutation(values)
+            increases.append(loss_of(shuffled) - baseline)
+        rows.append({"feature": feature, "log_loss_increase": float(np.mean(increases))})
+    rows.sort(key=lambda row: row["log_loss_increase"], reverse=True)
+    return rows[:15]
+
+
 def direction_hit(actual: str, ordered: float, recommended: float) -> bool:
     """Whether the size suggestion moves the right way.
 
@@ -229,24 +286,10 @@ def train_models(frame: pd.DataFrame, lightgbm_rounds: int | None = None) -> dic
         row["ece"] = _ece(y_test, proba)
         test_scores[name] = row
 
-    chosen_model = fitted[chosen]
-    recommended = score_size_policy(chosen_model, pre, test)
-    directional = [
-        direction_hit(actual, ordered, rec)
-        for actual, ordered, rec in zip(test["fit"], test["size_index"], recommended)
-    ]
-    from fit_finder.model.baselines import most_common_fit_size
-
-    modes = most_common_fit_size(train)
-    baseline_size = test["category"].map(modes)
-    global_mode = float(train.loc[train["fit"].eq("fit"), "size_index"].mode().iloc[0])
-    baseline_size = baseline_size.fillna(global_mode)
-    baseline_hits = [
-        direction_hit(actual, ordered, rec)
-        for actual, ordered, rec in zip(test["fit"], test["size_index"], baseline_size)
-    ]
     pred = np.array(CLASSES)[np.argmax(test_proba[chosen], axis=1)]
     by_category = _category_accuracy(test, pred)
+    confusion = {name: class_report(y_test, proba) for name, proba in test_proba.items()}
+    importance = permutation_importance(fitted[chosen], pre, test, y_test)
 
     return {
         "preprocessor": pre,
@@ -255,8 +298,6 @@ def train_models(frame: pd.DataFrame, lightgbm_rounds: int | None = None) -> dic
         "reference": reference,
         "validation": val_scores,
         "test": test_scores,
-        "directional_accuracy": float(np.mean(directional)) if directional else 0.0,
-        "most_common_size_directional_accuracy": float(np.mean(baseline_hits)) if baseline_hits else 0.0,
         "per_category": by_category[:15],
         "split_counts": {
             "train": int(len(train)),
@@ -265,6 +306,9 @@ def train_models(frame: pd.DataFrame, lightgbm_rounds: int | None = None) -> dic
         },
         "test_frame": test,
         "test_proba": test_proba[chosen],
+        "test_proba_all": test_proba,
+        "confusion": confusion,
+        "importance": importance,
     }
 
 
@@ -292,8 +336,6 @@ def public_metrics(result: dict) -> dict:
         "split_counts": result["split_counts"],
         "validation": result["validation"],
         "test": result["test"],
-        "directional_accuracy": result["directional_accuracy"],
-        "most_common_size_directional_accuracy": result["most_common_size_directional_accuracy"],
         "per_category": result["per_category"],
         "classes": list(CLASSES),
     }

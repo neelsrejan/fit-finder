@@ -1,8 +1,7 @@
 """Hosted Postgres for the cleaned public reviews and demo events.
 
 The connection string is `FIT_FINDER_DATABASE_URL`. This module never logs
-that string. The synthetic fixture is not a valid load. H&M competition
-files are not a valid load: their license does not allow this public host.
+that string. The synthetic fixture is not a valid load.
 """
 
 from __future__ import annotations

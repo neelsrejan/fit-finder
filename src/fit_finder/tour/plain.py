@@ -156,7 +156,7 @@ def displayed_size(prediction: dict | None, metrics: dict | None) -> dict:
     if not prediction:
         return {"known": False}
     ordered = float(prediction["ordered_size"])
-    neighbor = float(prediction.get("recommended_size") if prediction.get("recommended_size") is not None else ordered)
+    neighbor = float(ordered if prediction.get("neighbor_size") is None else prediction.get("neighbor_size"))
     probs = prediction.get("probabilities") or {}
     fit_percent = int(round(float(probs["fit"]) * 100)) if "fit" in probs else None
     metrics = metrics or {}
@@ -256,7 +256,7 @@ def simulation_captions(experiment: dict, hm: dict) -> list[str]:
             "Not store revenue. It pictures the gap between those two simulated rates."
         ),
         (
-            f"Made-up file, not H&M customers. "
+            f"Made-up file, not store customers. "
             f"Similar-item list {shown['similar_list_percent']}%. "
             f"Purchase-history list {shown['history_list_percent']}%. "
             "It supports which list found a kept item more often on that file."
@@ -273,12 +273,12 @@ def simulated_rows(walk: dict[str, Any]) -> list[dict[str, str]]:
     hm = walk["hm"]
     return [
         {
-            "What": "Return rate without recommendations",
+            "What": "Proxy return rate (bad-fit reviews: small or large) without recommendations",
             "Number": f"{experiment['return_rate_no_recs']:.1%}",
             "Kind": "Simulated shoppers",
         },
         {
-            "What": "Return rate with recommendations",
+            "What": "Proxy return rate (bad-fit reviews: small or large) with recommendations",
             "Number": f"{experiment['return_rate_recs']:.1%}",
             "Kind": "Simulated shoppers",
         },
@@ -290,12 +290,12 @@ def simulated_rows(walk: dict[str, Any]) -> list[dict[str, str]]:
         {
             "What": "Similar-item list on a made-up purchase file",
             "Number": f"{percent_points(hm['content']['hit_rate']):.1f}%",
-            "Kind": "Made-up file, not H&M customers",
+            "Kind": "Made-up file, not store customers",
         },
         {
             "What": "Purchase-history list on that same file",
             "Number": f"{percent_points(hm['collaborative_filtering']['hit_rate']):.1f}%",
-            "Kind": "Made-up file, not H&M customers",
+            "Kind": "Made-up file, not store customers",
         },
     ]
 

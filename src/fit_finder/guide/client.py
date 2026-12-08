@@ -162,10 +162,7 @@ def _metrics(root: Path) -> dict[str, Any]:
 
 
 def _local_limits() -> dict[str, str]:
-    from fit_finder.hm.adapter import public_hosting_block_reason
-
     return {
-        "hm_public": public_hosting_block_reason(),
         "power_bi_publish": (
             "A free Power BI license cannot create a Publish to web embed code, "
             "and Publish to web does not support report-level DAX measures. "
@@ -200,21 +197,14 @@ def _case_dict(case: ShopperCase, size: float) -> dict[str, Any]:
 def _outcome(case: ShopperCase, size: float, prediction: dict | None, recs: list[dict], metrics: dict) -> list[str]:
     chosen = metrics["chosen_model"]
     test = metrics["test"][chosen]
-    directional = (
-        f"The neighbor-size nudge's directional accuracy on the test split is "
-        f"{metrics['directional_accuracy']:.4f}, which lost to the most-common-fit-size rule at "
-        f"{metrics['most_common_size_directional_accuracy']:.4f}. "
-        f"The class model is still the one selected, on log loss."
-    )
     trust = (
         f"The number that is safe to repeat is the held-out {chosen} test log loss "
         f"{test['log_loss']:.4f} (accuracy {test['accuracy']:.4f}, macro F1 {test['macro_f1']:.4f}). "
-        "Do not quote the simulated return lift or the illustrative dollars as store results."
+        "Do not quote the design mock as store results."
     )
     if prediction is None:
         return [
-            f"No size call came back for the {case.title} at size {size:g}, so there is no recommendation to give her.",
-            directional,
+            f"No fit call came back for the {case.title} at size {size:g}.",
             trust,
         ]
     top = recs[0]["item_id"] if recs else "none in this category"
@@ -223,10 +213,8 @@ def _outcome(case: ShopperCase, size: float, prediction: dict | None, recs: list
             f"For the {case.title}, size {prediction['ordered_size']:g} looks {prediction['fit_class']} "
             f"with confidence {prediction['confidence']:.0%}."
         ),
-        f"Show her size {prediction['recommended_size']:g}. {prediction['size_note']}",
         f"The first similar item is {top}.",
         history_plain(str(prediction.get("history") or "")),
-        directional,
         trust,
     ]
 
@@ -295,7 +283,6 @@ def _artifact(
     api_error: str | None,
 ) -> dict[str, Any]:
     from fit_finder.model.predict import predict_one
-    from fit_finder.recommend.rank import rank_items
 
     settings_model = root / "models" / "size_model.joblib"
     settings_catalog = root / "models" / "catalog.parquet"
@@ -305,8 +292,8 @@ def _artifact(
     payload = predict_body(case, size)
     prediction = predict_one(bundle, payload)
     catalog = _catalog(str(settings_catalog))
-    rec_body = recommend_body(case, size, prediction["recommended_size"])
-    ranked = rank_items(
+    rec_body = recommend_body(case, size, prediction["ordered_size"])
+    ranked = _similar_items(
         catalog,
         category=rec_body["category"],
         size_index=rec_body["size_index"],
@@ -387,8 +374,6 @@ def _frame_records(frame) -> list[dict]:
 
 def _synthetic(case: ShopperCase, size: float, api_base: str, root: Path) -> dict[str, Any]:
     from fit_finder.data.synthetic import make_reviews
-    from fit_finder.recommend.catalog import build_catalog
-    from fit_finder.recommend.rank import rank_items
 
     frame = make_reviews(n_users=30, reviews_each=4, seed=1)
     shares = frame["fit"].value_counts(normalize=True)
@@ -399,15 +384,13 @@ def _synthetic(case: ShopperCase, size: float, api_base: str, root: Path) -> dic
         "confidence": probabilities[label],
         "probabilities": probabilities,
         "ordered_size": float(size),
-        "recommended_size": float(size),
-        "size_note": "Synthetic majority class. This is the CI fallback, not the hosted model.",
         "model": "synthetic_majority",
         "calibrated": False,
         "history": "synthetic_fixture",
     }
-    catalog = build_catalog(frame)
+    catalog = _catalog_from_reviews(frame)
     rec_body = recommend_body(case, size, size)
-    ranked = rank_items(
+    ranked = _similar_items(
         catalog,
         category=rec_body["category"],
         size_index=rec_body["size_index"],
@@ -490,8 +473,8 @@ def _api(
         except GuideSourceError as exc:
             prediction = None
             call_error = redact(str(exc))
-        recommended = None if prediction is None else prediction.get("recommended_size")
-        rec_body = recommend_body(case, size, recommended)
+        ordered = None if prediction is None else prediction.get("ordered_size")
+        rec_body = recommend_body(case, size, ordered)
         try:
             recs = _request(http, "POST", f"{api_base}/recommend", rec_body, left())
             recommendations = list(recs.get("items") or [])
@@ -595,3 +578,50 @@ def post_demo_event(api_base: str, case: ShopperCase, *, timeout: float = 75.0, 
     finally:
         if own:
             http.close()
+
+
+def _catalog_from_reviews(reviews):
+    import pandas as pd
+
+    grouped = reviews.groupby(["item_id", "source", "category"], as_index=False).agg(
+        n_reviews=("fit", "size"),
+        fit_rate=("fit", lambda series: float(series.eq("fit").mean())),
+    )
+    fit_only = reviews[reviews["fit"].eq("fit")]
+    medians = fit_only.groupby("item_id")["size_index"].median()
+    grouped["median_fit_size"] = grouped["item_id"].map(medians)
+    fallback = float(pd.Series(grouped["median_fit_size"]).median())
+    grouped["median_fit_size"] = grouped["median_fit_size"].fillna(fallback)
+    return grouped
+
+
+def _similar_items(catalog, *, category, size_index, limit=5, exclude_item_id=None, price=None, color=None):
+    import numpy as np
+
+    del price, color
+    pool = catalog[catalog["category"].astype(str).str.lower().eq(str(category).strip().lower())].copy()
+    if exclude_item_id:
+        pool = pool[pool["item_id"].astype(str) != str(exclude_item_id)]
+    if pool.empty:
+        return pool
+    fit_rate = pool["fit_rate"].astype(float)
+    close = 1.0 / (1.0 + (pool["median_fit_size"].astype(float) - float(size_index)).abs())
+    support = np.log1p(pool["n_reviews"].astype(float))
+    peak = float(support.max()) if len(support) else 0.0
+    if peak:
+        support = support / peak
+    pool["score"] = 0.65 * fit_rate + 0.25 * close + 0.10 * support
+    pool["why"] = "historical fit rate and size closeness"
+    pool["price_filter"] = "not_requested"
+    columns = [
+        "item_id",
+        "source",
+        "category",
+        "n_reviews",
+        "fit_rate",
+        "median_fit_size",
+        "score",
+        "why",
+        "price_filter",
+    ]
+    return pool.sort_values(["score", "n_reviews"], ascending=False).head(limit).loc[:, columns].reset_index(drop=True)

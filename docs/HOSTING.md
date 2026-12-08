@@ -21,15 +21,15 @@ Checked on 2026-11-18 by downloading both gzip files and cleaning them in this r
 |---|---|---|---|
 | API | Render free web service (`render.yaml`) | $0, no credit card | Docker, public https URL, 750 instance hours a month. Sleeps after 15 idle minutes and wakes on the next request, about a minute. Hugging Face Docker Spaces now require a paid plan. Render's free Postgres expires after 30 days, so it is not the database. |
 | Review table and demo events | Neon Postgres free plan | $0, no credit card | 1 GB per project, does not expire, scales to zero. The cleaned table fits. Use the **direct** connection string (hostname without `-pooler`) because the loader uses `COPY`. |
-| Guided tour | Streamlit Community Cloud | $0, no credit card | Front end, from `main`, main file `streamlit_app.py`. Three weeks. Calls the Render API. Visitor notes go through that API, which writes Neon. The database URL stays on Render, not in the Streamlit app. |
+| Readout | Streamlit Community Cloud | $0, no credit card | One page, from `main`, main file `streamlit_app.py`. It reads the committed metrics. It does not need the database URL. |
 | Fixture page, learning site, CSV extracts, Power BI limitation page | GitHub Pages | $0 | The workflow publishes `academy/site` plus `demo-store`, the extracts, and the Power BI note. The fixture is what the extension reads. |
 | Dashboard | Power BI | see the limitation below | Still the analytics dashboard. The Streamlit tour is the hiring-manager walkthrough, not a substitute report. |
 
 `FIT_FINDER_DATABASE_URL` empty is a real state. The API still serves the committed model and catalog and says `reviews_host: not_configured`. It does not pretend the table is in Neon.
 
-## H&M
+## Purchase-history adapter
 
-Not used on the public API. The Kaggle competition rules limit that dataset to non-commercial purposes and academic research and do not allow redistribution (`DATA ACCESS AND USE: Non-Commercial Purposes & Academic Research`). `transactions_train.csv` is about 31.8 million rows and does not fit the free 1 GB database beside the UCSD table. The comparison stays on the synthetic fixture, which is the CI and offline fallback. A private download remains behind `KAGGLE_USERNAME`, `KAGGLE_KEY`, and `FIT_FINDER_ALLOW_KAGGLE_DOWNLOAD=1`, and that file must not be loaded into the public database.
+Moved to `archive/` in December 2026. The app and the tests do not import it, and the public API does not serve that file.
 
 ## Power BI
 

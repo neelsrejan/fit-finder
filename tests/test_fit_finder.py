@@ -12,16 +12,13 @@ from fastapi.testclient import TestClient
 from fit_finder.config import load_settings
 from fit_finder.data.clean import parse_bust, parse_fit, parse_height, parse_weight, record_from_modcloth, record_from_renttherunway
 from fit_finder.data.synthetic import make_reviews
-from fit_finder.events.ab import simulate, summarize
 from fit_finder.events.power import sample_size_per_arm, z_value
-from fit_finder.hm.adapter import HMDownloadBlocked, download_kaggle
-from fit_finder.hm.compare import compare
+from fit_finder.events.replay import replay
+from fit_finder.events.savings import net_savings
 from fit_finder.model.predict import predict_one
 from fit_finder.model.split import assign_split
 from fit_finder.model.train import bundle_from_result, direction_hit, public_metrics, save_bundle, train_models
 from fit_finder.pageparse import parse_product_html
-from fit_finder.recommend.catalog import build_catalog
-from fit_finder.recommend.rank import rank_items
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -120,36 +117,26 @@ def test_train_on_synthetic_rows_and_score(tmp_path):
     )
     assert scored["fit_class"] in {"small", "fit", "large"}
     assert abs(sum(scored["probabilities"].values()) - 1) < 1e-6
-    assert scored["recommended_size"] == pytest.approx(scored["recommended_size"])
+    assert "recommended_size" not in scored
 
 
-def test_ranker_stays_in_category():
-    frame = make_reviews(n_users=20, reviews_each=4, seed=2)
-    catalog = build_catalog(frame)
-    ranked = rank_items(catalog, category="dress", size_index=8, limit=3)
-    assert len(ranked) <= 3
-    assert set(ranked["category"]) == {"dress"}
-    assert ranked["score"].is_monotonic_decreasing
-
-
-def test_simulated_ab_is_labeled_and_reproducible():
-    first = summarize(simulate())
-    second = summarize(simulate())
-    assert first == second
-    assert first["simulated"] is True
-    assert first["sample_size_per_arm_for_2pp"] > 100
+def test_power_and_savings_and_replay_are_computed():
     assert abs(z_value(0.975) - 1.96) < 0.01
     assert sample_size_per_arm(0.30, 0.28) > 0
-
-
-def test_hm_download_is_blocked(tmp_path, monkeypatch):
-    monkeypatch.delenv("FIT_FINDER_ALLOW_KAGGLE_DOWNLOAD", raising=False)
-    monkeypatch.delenv("KAGGLE_KEY", raising=False)
-    with pytest.raises(HMDownloadBlocked):
-        download_kaggle(tmp_path)
-    report = compare()
-    assert report["content"]["simulated_fixture"] is True
-    assert "not downloaded" in report["blocked"]
+    # orders 100, rate gap 0.10, follow 0.5, cost 20 -> gross 100
+    # false alarms 0.10, lost-sale share 0.10, price 100 -> lost 50
+    assert net_savings(100, 0.30, 0.20, 0.5, 20, 0.10, 0.10, 100) == pytest.approx(50)
+    scores = pd.DataFrame(
+        {
+            "bad_fit": [1, 0, 1, 0],
+            "p_bad_logistic": [0.9, 0.1, 0.2, 0.8],
+            "p_bad_lightgbm": [0.1, 0.1, 0.1, 0.1],
+        }
+    )
+    played = replay(scores, threshold=0.5)
+    assert played["banner"] == "Design mock, not live traffic"
+    assert played["arms"]["A"]["proxy_return_rate"] == pytest.approx(0.5)
+    assert played["arms"]["B"]["proxy_return_rate"] == pytest.approx(0.25)
 
 
 def test_manifest_does_not_target_retailers():
@@ -184,7 +171,16 @@ def test_api_round_trip(tmp_path, monkeypatch):
     model_path = tmp_path / "model.joblib"
     save_bundle(bundle_from_result(result), model_path)
     catalog_path = tmp_path / "catalog.parquet"
-    build_catalog(frame).to_parquet(catalog_path, index=False)
+    pd.DataFrame(
+        {
+            "item_id": ["renttherunway:1"],
+            "source": ["renttherunway"],
+            "category": ["dress"],
+            "n_reviews": [10],
+            "fit_rate": [0.8],
+            "median_fit_size": [8.0],
+        }
+    ).to_parquet(catalog_path, index=False)
     monkeypatch.setenv("FIT_FINDER_MODEL", str(model_path))
     monkeypatch.setenv("FIT_FINDER_CATALOG", str(catalog_path))
     monkeypatch.setenv("FIT_FINDER_EVENTS", str(tmp_path / "events.jsonl"))
@@ -195,14 +191,11 @@ def test_api_round_trip(tmp_path, monkeypatch):
     health = client.get("/health")
     assert health.status_code == 200
     assert health.json()["model_loaded"] is True
-    assert health.json()["hm"] == "blocked_pending_kaggle_key"
     scored = client.post("/predict-size", json={"category": "dress", "size_index": 8, "height_in": 65})
     assert scored.status_code == 200
     body = scored.json()
     assert body["probabilities"]["fit"] >= 0
-    recs = client.post("/recommend", json={"category": "dress", "size_index": 8, "limit": 2})
-    assert recs.status_code == 200
-    assert len(recs.json()["items"]) <= 2
+    assert "recommended_size" not in body
     posted = client.post(
         "/events",
         json={"event_type": "click", "session_id": "local-demo", "arm": "recs", "category": "dress"},

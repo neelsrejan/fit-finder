@@ -9,7 +9,7 @@ import pandas as pd
 
 from fit_finder.model.baselines import CLASSES
 from fit_finder.model.features import CATEGORICAL_FEATURES, NUMERIC_FEATURES
-from fit_finder.model.train import _align, _matrix, direction_hit, score_size_policy
+from fit_finder.model.train import _align, _matrix, direction_hit
 
 
 def load_bundle(path: Path) -> dict:
@@ -27,14 +27,6 @@ def _blank_row() -> dict:
     row["item_median_fit_size"] = np.nan
     row["cup"] = "unknown"
     return row
-
-
-def describe_adjustment(actual_size: float, recommended: float) -> str:
-    if recommended == actual_size:
-        return "The ordered size has the highest calibrated probability of fit among the nearby sizes."
-    if recommended > actual_size:
-        return "A larger nearby size has a higher calibrated probability of fit."
-    return "A smaller nearby size has a higher calibrated probability of fit."
 
 
 def predict_one(bundle: dict, payload: dict) -> dict:
@@ -82,14 +74,11 @@ def predict_one(bundle: dict, payload: dict) -> dict:
     model = bundle["model"]
     proba = _align(model, model.predict_proba(_matrix(bundle["preprocessor"], frame, fit=False)))[0]
     label = CLASSES[int(np.argmax(proba))]
-    recommended = float(score_size_policy(model, bundle["preprocessor"], frame)[0])
     return {
         "fit_class": label,
         "confidence": float(proba.max()),
         "probabilities": {name: float(value) for name, value in zip(CLASSES, proba)},
         "ordered_size": float(payload["size_index"]),
-        "recommended_size": recommended,
-        "size_note": describe_adjustment(float(payload["size_index"]), recommended),
         "model": bundle["model_name"],
         "calibrated": bundle["model_name"] != "majority",
         "history": "item" if item else "category_fallback",

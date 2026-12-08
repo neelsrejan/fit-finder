@@ -1,3 +1,4 @@
 arm,arm_label
-recs,Recommendations shown (simulated)
-no_recs,No recommendations (simulated)
+A,No warning
+B,Logistic warnings
+C,LightGBM warnings

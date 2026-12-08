@@ -1,0 +1,66 @@
+{
+  "model": "logistic",
+  "scoring": "increase in log loss",
+  "top": [
+    {
+      "feature": "item_p_large",
+      "log_loss_increase": 0.06540683469460577
+    },
+    {
+      "feature": "item_p_small",
+      "log_loss_increase": 0.05966289424974858
+    },
+    {
+      "feature": "size_vs_item_median",
+      "log_loss_increase": 0.01190031846059425
+    },
+    {
+      "feature": "source",
+      "log_loss_increase": 0.009989143900940115
+    },
+    {
+      "feature": "user_p_large",
+      "log_loss_increase": 0.0025726198497794117
+    },
+    {
+      "feature": "size_index",
+      "log_loss_increase": 0.001735395000114807
+    },
+    {
+      "feature": "user_p_small",
+      "log_loss_increase": 0.0015972516799483971
+    },
+    {
+      "feature": "category",
+      "log_loss_increase": 0.0013645703250799723
+    },
+    {
+      "feature": "bust_band",
+      "log_loss_increase": 0.0007037071636252964
+    },
+    {
+      "feature": "age",
+      "log_loss_increase": 0.0005544704582181407
+    },
+    {
+      "feature": "body_type",
+      "log_loss_increase": 0.0004919041455663242
+    },
+    {
+      "feature": "rented_for",
+      "log_loss_increase": 0.0004678550013565615
+    },
+    {
+      "feature": "weight_lbs",
+      "log_loss_increase": 0.00035338184586401294
+    },
+    {
+      "feature": "item_n",
+      "log_loss_increase": 0.00024472881609001923
+    },
+    {
+      "feature": "height_in",
+      "log_loss_increase": 0.00010491610343040432
+    }
+  ]
+}

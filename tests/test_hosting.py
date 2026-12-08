@@ -13,7 +13,6 @@ from fit_finder.config import load_settings, resolve_root
 from fit_finder.data.download import ATTEMPTS, BACKOFF_SECONDS, SOURCES, PublicDownloadError, download
 from fit_finder.data.pipeline import PROVENANCE_NOTE, _profile, write_profile
 from fit_finder.data.synthetic import make_reviews
-from fit_finder.hm.adapter import public_hosting_block_reason
 from fit_finder.store import HostedStoreError, assert_public_frame, require_database_url
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -91,13 +90,6 @@ def test_synthetic_fixture_is_not_a_hosted_load():
         raise AssertionError("fixture must not pass the public-table check")
 
 
-def test_hm_public_block_does_not_embed_a_key():
-    text = public_hosting_block_reason()
-    assert "redistribution" in text
-    assert "KAGGLE_KEY" in text
-    assert not re.search(r"kaggle_key\s*=\s*\S+", text, re.IGNORECASE)
-
-
 def test_public_config_files_agree_and_hold_no_secret():
     public = json.loads((ROOT / "deploy" / "public.json").read_text())
     config = (ROOT / "extension" / "config.js").read_text()
@@ -128,7 +120,6 @@ def test_committed_artifact_serves_the_public_catalog(monkeypatch, tmp_path):
     assert body["training_rows"] == 275334
     assert body["data_source"] == "ucsd_public"
     assert body["reviews_host"] == "not_configured"
-    assert body["hm_public"] == "blocked_license_noncommercial_no_redistribution"
     assert body["power_bi_publish"] == "unavailable_on_free_license"
     dumped = json.dumps(body)
     assert "postgresql://" not in dumped
