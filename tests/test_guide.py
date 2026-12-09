@@ -307,7 +307,8 @@ def test_week_one_public_reviews_have_no_saved_copy_notice(monkeypatch):
     assert not app.exception, app.exception
     text = _visible(app)
     assert "Should we use shopper fit ratings to cut returns?" in text
-    assert "Design mock, not live traffic" in text
+    assert "Data quality" in text
+    assert "Recommendation" not in text
     assert "proxy return rate (bad-fit reviews: small or large)" in text.lower()
 
 
@@ -322,7 +323,8 @@ def test_the_page_does_not_call_a_size(monkeypatch):
     text = _visible(app)
     assert "size 8" not in text.lower()
     assert "Keep size" not in text
-    assert "assumption/placeholder, not measured" in text
+    assert "ASSUMPTION_LABEL" in (ROOT / "app" / "streamlit_app.py").read_text()
+    assert "assumption/placeholder, not measured" not in text
 
 
 

@@ -1,4 +1,4 @@
-"""One page: should a retailer use shopper fit ratings to cut returns?"""
+"""One scrolling walkthrough: should a retailer use shopper fit ratings to cut returns?"""
 
 from __future__ import annotations
 
@@ -13,16 +13,32 @@ if str(_SRC) not in sys.path:
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
+import streamlit.components.v1 as components
 
 from fit_finder.events.replay import PROXY_LABEL
-from fit_finder.events.savings import ASSUMPTION_LABEL, FORMULA
-from fit_finder.page.answer import grounded_reply
+from fit_finder.events.savings import ASSUMPTION_LABEL
 from fit_finder.page.charts import confusion_figure
 from fit_finder.page.load import default_assumptions, load_bundle, readout
+from fit_finder.page.walk import Section, build_sections, matches_insight, metric, rate, section_reply
 
 NAVY = "#0B3A5B"
 INK = "#1C2830"
 PAPER = "#F7F5F2"
+GRAY = "#9BB4C4"
+
+# Headings, in page order: Data quality, Data explorer, Models, Confusion matrix,
+# Feature importance, Assumptions, A/B/C design mock, Recommendation.
+_PLAIN_FEATURES = {
+    "height_in": "height",
+    "weight_lbs": "weight",
+    "age": "age",
+    "bust_band": "bust",
+    "cup": "cup",
+    "size_index": "size",
+    "body_type": "body type",
+    "rented_for": "rented for",
+    "category": "category",
+}
 
 _STYLE = """
 <style>
@@ -46,17 +62,64 @@ def _chart(fig: go.Figure) -> go.Figure:
     return fig
 
 
-def _percent(rate: float) -> str:
-    return f"{rate * 100:.1f}%"
+def _scroll(section_id: str) -> None:
+    components.html(
+        f"""
+        <script>
+        const el = window.parent.document.getElementById("walk-{section_id}");
+        if (el) el.scrollIntoView({{behavior: "smooth", block: "start"}});
+        </script>
+        """,
+        height=0,
+        width=0,
+    )
+
+
+def _knobs() -> dict:
+    defaults = default_assumptions()
+    fields = {
+        "knob_cost": "cost_per_return",
+        "knob_follow": "follow_rate",
+        "knob_orders": "orders",
+        "knob_price": "average_item_price",
+        "knob_lost": "lost_sale_share",
+    }
+    for key, field in fields.items():
+        if key not in st.session_state:
+            st.session_state[key] = float(defaults[field])
+    return {field: float(st.session_state[key]) for key, field in fields.items()}
+
+
+def _remember(section_id: str) -> None:
+    shown = list(st.session_state.shown)
+    if section_id not in shown:
+        shown.append(section_id)
+    st.session_state.shown = shown
+
+
+def _open_next(index: int, n_sections: int, nxt: str | None, holder: dict) -> None:
+    target = index + 2
+    if nxt and target > int(st.session_state.revealed) and index + 1 < n_sections:
+        st.session_state.revealed = target
+        holder["scroll"] = nxt
+        st.session_state.scroll_to = nxt
 
 
 def main() -> None:
     st.set_page_config(page_title="Fit Finder", layout="wide")
     st.markdown(_STYLE, unsafe_allow_html=True)
+    if "revealed" not in st.session_state:
+        st.session_state.revealed = 1
+    if "shown" not in st.session_state:
+        st.session_state.shown = []
+    holder = {"scroll": st.session_state.pop("scroll_to", None)}
+
     st.header("Should we use shopper fit ratings to cut returns?")
     st.write(
-        "The reviews say small, fit, or large. They do not say that a package came back. "
-        f"Every rate below is the {PROXY_LABEL}."
+        "Shoppers write small, fit, or large. They do not write that a package came back. "
+        f"A {PROXY_LABEL} uses those words as a stand-in for a return. "
+        "A section stays hidden until you can say what the chart above it is showing. "
+        "Ask in the box at the bottom of the section, or press Show me."
     )
     try:
         bundle = load_bundle(_ROOT)
@@ -64,192 +127,214 @@ def main() -> None:
         st.error(f"The page numbers are not in this build ({exc}).")
         return
 
-    _data_quality(bundle["quality"])
-    _explorer(bundle["quality"])
-    _models(bundle["metrics"])
-    _confusion(bundle["confusion"])
-    _importance(bundle["importance"])
-    assumptions = _assumptions()
-    threshold = st.slider("Warning threshold on P(small) + P(large)", 0.05, 0.95, 0.50, 0.05)
-    facts = readout(bundle, threshold, assumptions)
-    _replay(facts)
-    _recommendation(facts)
-    _agent(facts)
+    facts = readout(bundle, 0.5, _knobs())
+    sections = build_sections(facts)
+    for index, section in enumerate(sections):
+        if index >= int(st.session_state.revealed):
+            break
+        nxt = sections[index + 1].id if index + 1 < len(sections) else None
+        _one(index, section, facts, holder, len(sections), nxt)
 
 
-def _data_quality(quality: dict) -> None:
-    st.header("Data quality")
-    st.write("Share of rows missing each feature, split by retailer.")
+def _one(index: int, section: Section, facts: dict, holder: dict, n_sections: int, nxt: str | None) -> None:
+    st.markdown(f'<div id="walk-{section.id}"></div>', unsafe_allow_html=True)
+    if holder["scroll"] == section.id:
+        _scroll(section.id)
+        holder["scroll"] = None
+        if st.session_state.get("scroll_to") == section.id:
+            st.session_state.scroll_to = None
+    st.header(section.title)
+    st.write(section.intro)
+    _visual(section, facts)
+    st.subheader("How to read this")
+    st.write(section.how)
+    if section.id in st.session_state.shown:
+        st.write(section.insight)
+    _agent(index, section, facts, holder, n_sections, nxt)
+
+
+def _visual(section: Section, facts: dict) -> None:
+    if section.id == "quality":
+        _quality(facts)
+    elif section.id == "explorer":
+        _explorer(facts)
+    elif section.id == "models":
+        _models(facts)
+    elif section.id == "confusion":
+        _confusion(facts)
+    elif section.id == "importance":
+        _importance(facts)
+    elif section.id == "assumptions":
+        _assumptions(facts)
+    elif section.id == "replay":
+        _replay(facts)
+    elif section.id == "rollout":
+        st.write(section.insight)
+
+
+def _quality(facts: dict) -> None:
     rows = []
-    for block in quality["by_source"].values():
+    for block in facts["quality"]["by_source"].values():
         for feature, share in block["missing_share"].items():
-            rows.append({"Retailer": block["retailer"], "Feature": feature, "Missing share": share})
+            rows.append(
+                {
+                    "Retailer": block["retailer"],
+                    "Measurement": _PLAIN_FEATURES.get(feature, feature),
+                    "Missing share": share,
+                }
+            )
     frame = pd.DataFrame(rows)
     figure = go.Figure()
-    for retailer, color in (("Rent the Runway", NAVY), ("ModCloth", "#9BB4C4")):
+    for retailer, color in (("Rent the Runway", NAVY), ("ModCloth", GRAY)):
         group = frame[frame["Retailer"].eq(retailer)]
-        figure.add_bar(name=retailer, x=group["Feature"], y=group["Missing share"], marker_color=color)
-    figure.update_layout(barmode="group", yaxis_tickformat=".0%", yaxis_title="Missing share")
-    st.plotly_chart(_chart(figure), use_container_width=True)
-
-
-def _explorer(quality: dict) -> None:
-    st.header("Data explorer")
-    explorer = quality.get("explorer") or {}
-    mix = pd.DataFrame(explorer.get("fit_mix") or [])
-    categories = pd.DataFrame(explorer.get("categories") or [])
-    retailers = sorted(mix["Retailer"].unique()) if "Retailer" in mix.columns else []
-    if "retailer" in mix.columns:
-        retailers = sorted(mix["retailer"].unique())
-    choice = st.selectbox("Retailer", retailers or ["Rent the Runway"])
-    if not mix.empty:
-        column = "retailer" if "retailer" in mix.columns else "Retailer"
-        shown = mix[mix[column].eq(choice)]
-        st.dataframe(shown, hide_index=True, use_container_width=True)
-    if not categories.empty:
-        column = "retailer" if "retailer" in categories.columns else "Retailer"
-        st.dataframe(categories[categories[column].eq(choice)], hide_index=True, use_container_width=True)
-
-
-def _models(metrics: dict) -> None:
-    st.header("Models")
-    st.write(
-        "Three models on the held-out test split: a majority baseline, a calibrated logistic regression, "
-        "and a calibrated LightGBM. The chosen model is the lowest validation log loss after calibration."
-    )
-    rows = []
-    for name in ("majority", "logistic", "lightgbm"):
-        row = metrics["test"][name]
-        rows.append(
-            {
-                "Model": name,
-                "Log loss": row["log_loss"],
-                "Accuracy": row["accuracy"],
-                "Macro F1": row["macro_f1"],
-                "Chosen": "Yes" if name == metrics["chosen_model"] else "No",
-            }
+        figure.add_bar(
+            name=retailer,
+            x=group["Measurement"],
+            y=group["Missing share"],
+            marker_color=color,
+            hovertemplate="%{x}<br>%{fullData.name}<br>%{y:.1%}<extra></extra>",
         )
-    frame = pd.DataFrame(rows)
-    st.dataframe(frame, hide_index=True, use_container_width=True)
-    figure = go.Figure(go.Bar(x=frame["Model"], y=frame["Log loss"], marker_color=NAVY))
-    figure.update_layout(yaxis_title="Test log loss", xaxis_title="Model")
+    figure.update_layout(barmode="group", yaxis_tickformat=".0%", yaxis_title="Missing share", xaxis_title="Measurement")
     st.plotly_chart(_chart(figure), use_container_width=True)
 
 
-def _confusion(report: dict) -> None:
-    st.header("Confusion matrix")
-    st.write(
-        "Rows are the true class. Columns are the predicted class. "
-        "The cell text is the count. The color is that count divided by the row total."
+def _explorer(facts: dict) -> None:
+    mix = pd.DataFrame(facts["quality"]["explorer"]["fit_mix"])
+    retailers = sorted(mix["retailer"].unique())
+    choice = st.selectbox("Retailer", retailers, key="explorer_retailer")
+    shown = mix[mix["retailer"].eq(choice)][["fit", "reviews"]].copy()
+    shown["reviews"] = shown["reviews"].map(lambda n: f"{int(n):,}")
+    shown = shown.rename(columns={"fit": "Fit word", "reviews": "Reviews"})
+    st.dataframe(shown, hide_index=True, use_container_width=True)
+
+
+def _models(facts: dict) -> None:
+    names = ["majority", "logistic", "lightgbm"]
+    losses = [float(facts["test"][name]["log_loss"]) for name in names]
+    labels = [metric(value) for value in losses]
+    figure = go.Figure(
+        go.Bar(
+            x=names,
+            y=losses,
+            text=labels,
+            textposition="outside",
+            marker_color=NAVY,
+            hovertemplate="%{x}<br>Test log loss %{text}<extra></extra>",
+        )
     )
+    figure.update_layout(yaxis_title="Test log loss", xaxis_title="Model", yaxis_tickformat=".4f")
+    st.plotly_chart(_chart(figure), use_container_width=True)
+
+
+def _confusion(facts: dict) -> None:
+    report = facts["confusion"]
     labels = list(report["classes"])
-    for name in ("majority", "logistic", "lightgbm"):
-        block = report["models"][name]
-        st.subheader(name)
-        st.plotly_chart(confusion_figure(block["matrix"], labels), use_container_width=True)
-        scores = pd.DataFrame(block["per_class"]).T
-        st.dataframe(scores, use_container_width=True)
+    for name in ("majority", "logistic"):
+        st.subheader(name.capitalize())
+        st.plotly_chart(
+            confusion_figure(report["models"][name]["matrix"], labels),
+            use_container_width=True,
+        )
 
 
-def _importance(report: dict) -> None:
-    st.header("Feature importance")
-    st.write(
-        f"Permutation importance for {report['model']}: the increase in test log loss when the feature is shuffled."
+def _importance(facts: dict) -> None:
+    frame = pd.DataFrame(facts["importance"])
+    labels = [metric(float(value)) for value in frame["log_loss_increase"]]
+    figure = go.Figure(
+        go.Bar(
+            x=frame["log_loss_increase"],
+            y=frame["feature"],
+            orientation="h",
+            text=labels,
+            textposition="outside",
+            marker_color=NAVY,
+            hovertemplate="%{y}<br>Increase %{text}<extra></extra>",
+        )
     )
-    frame = pd.DataFrame(report["top"])
-    figure = go.Figure(go.Bar(x=frame["log_loss_increase"], y=frame["feature"], orientation="h", marker_color=NAVY))
-    figure.update_layout(xaxis_title="Increase in log loss", yaxis_title="Feature", yaxis=dict(autorange="reversed"))
+    figure.update_layout(
+        xaxis_title="Increase in log loss",
+        yaxis_title="Feature",
+        xaxis_tickformat=".4f",
+        yaxis=dict(autorange="reversed"),
+    )
     st.plotly_chart(_chart(figure), use_container_width=True)
 
 
-def _assumptions() -> dict:
-    st.header("Assumptions")
+def _assumptions(facts: dict) -> None:
     st.markdown(f"<p class='assumption'>{ASSUMPTION_LABEL}</p>", unsafe_allow_html=True)
-    st.write("Edit the knobs. The dollar line uses the formula under the design mock.")
-    defaults = default_assumptions()
-    cost = st.number_input("Cost per return ($)", min_value=0.0, value=float(defaults["cost_per_return"]), step=1.0)
-    follow = st.number_input("Follow rate", min_value=0.0, max_value=1.0, value=float(defaults["follow_rate"]), step=0.05)
-    orders = st.number_input("Order volume", min_value=0.0, value=float(defaults["orders"]), step=1000.0)
-    price = st.number_input("Average item price ($)", min_value=0.0, value=float(defaults["average_item_price"]), step=1.0)
-    lost = st.number_input("Lost-sale share", min_value=0.0, max_value=1.0, value=float(defaults["lost_sale_share"]), step=0.05)
-    return {
-        "cost_per_return": float(cost),
-        "follow_rate": float(follow),
-        "orders": float(orders),
-        "average_item_price": float(price),
-        "lost_sale_share": float(lost),
-    }
+    st.number_input("Cost per return ($)", min_value=0.0, step=1.0, format="%.0f", key="knob_cost")
+    st.number_input("Follow rate", min_value=0.0, max_value=1.0, step=0.05, format="%.2f", key="knob_follow")
+    st.number_input("Order volume", min_value=0.0, step=1000.0, format="%.0f", key="knob_orders")
+    st.number_input("Average item price ($)", min_value=0.0, step=1.0, format="%.0f", key="knob_price")
+    st.number_input("Lost-sale share", min_value=0.0, max_value=1.0, step=0.05, format="%.2f", key="knob_lost")
+    gap = facts["rating_gap"]
+    fit_mean = facts["fit_mean_rating"]
+    bad_mean = facts["bad_fit_mean_rating"]
+    if isinstance(gap, float) and isinstance(fit_mean, float) and isinstance(bad_mean, float):
+        st.write(
+            f"Rent the Runway mean rating: fit {fit_mean:.2f}, bad fit {bad_mean:.2f}, gap {gap:.2f}."
+        )
 
 
 def _replay(facts: dict) -> None:
-    st.header("A/B/C design mock")
     st.markdown(f"<div class='banner'>{facts['banner']}</div>", unsafe_allow_html=True)
-    st.write(
-        "The 39,080 held-out rows are replayed with the calibrated probabilities. "
-        "A is no warning. B warns from logistic. C warns from LightGBM. "
-        f"A warning fires when P(small) + P(large) is at least {facts['threshold']:.2f}."
-    )
-    rows = []
-    for name in ("A", "B", "C"):
-        arm = facts["arms"][name]
-        rows.append(
-            {
-                "Group": name,
-                PROXY_LABEL: arm["proxy_return_rate"],
-                "Wilson low": arm["wilson_low"],
-                "Wilson high": arm["wilson_high"],
-                "Warning share": arm["warning_rate"],
-                "False-alarm share": arm["false_alarm_rate"],
-                "Net savings ($)": arm["savings"],
-            }
+    names = ["A", "B", "C"]
+    rates = [facts["arms"][name]["proxy_return_rate"] for name in names]
+    highs = [facts["arms"][name]["wilson_high"] for name in names]
+    lows = [facts["arms"][name]["wilson_low"] for name in names]
+    labels = [rate(value) for value in rates]
+    figure = go.Figure(
+        go.Bar(
+            x=names,
+            y=rates,
+            text=labels,
+            textposition="outside",
+            marker_color=NAVY,
+            error_y=dict(
+                type="data",
+                array=[high - value for high, value in zip(highs, rates)],
+                arrayminus=[value - low for value, low in zip(rates, lows)],
+            ),
+            hovertemplate="Group %{x}<br>%{text}<extra></extra>",
         )
-    frame = pd.DataFrame(rows)
-    st.dataframe(frame, hide_index=True, use_container_width=True)
-    figure = go.Figure()
-    figure.add_bar(
-        x=frame["Group"],
-        y=frame[PROXY_LABEL],
-        error_y=dict(
-            type="data",
-            array=(frame["Wilson high"] - frame[PROXY_LABEL]).tolist(),
-            arrayminus=(frame[PROXY_LABEL] - frame["Wilson low"]).tolist(),
-        ),
-        marker_color=NAVY,
     )
-    figure.update_layout(yaxis_tickformat=".1%", yaxis_title=PROXY_LABEL, xaxis_title="Group")
+    figure.update_layout(
+        yaxis_tickformat=".1%",
+        yaxis_title=facts["label"],
+        xaxis_title="Group",
+    )
     st.plotly_chart(_chart(figure), use_container_width=True)
-    st.write(FORMULA)
-    st.write(
-        f"Shoppers per arm to detect 2 points: {facts['shoppers_per_arm_for_2_points']:,}."
-    )
 
 
-def _recommendation(facts: dict) -> None:
-    st.header("Recommendation")
-    best = max(("B", "C"), key=lambda name: facts["arms"][name]["savings"])
-    gap = facts["rating_gap"]
-    gap_text = f"{gap:.2f} rating points" if isinstance(gap, float) else "unavailable"
-    st.write(
-        f"At the knobs on this page, group {best} has the higher net savings, "
-        f"{facts['arms'][best]['savings']:,.0f} dollars. "
-        f"Group A {PROXY_LABEL} is {_percent(facts['arms']['A']['proxy_return_rate'])}. "
-        f"Group {best} is {_percent(facts['arms'][best]['proxy_return_rate'])}. "
-        f"{facts['banner']}. "
-        f"Satisfaction is only the Rent the Runway rating gap between fit and bad-fit reviews: {gap_text}."
-    )
-
-
-def _agent(facts: dict) -> None:
-    st.header("Agent")
-    st.write("The reply is grounded only in the numbers on this page. Press Enter or Ask.")
-    if "agent_question" not in st.session_state:
-        st.session_state.agent_question = "What is the proxy return rate for each group?"
-    with st.form("agent_question_form"):
-        st.text_input("Question", key="agent_question")
-        st.form_submit_button("Ask")
-    question = str(st.session_state.get("agent_question") or "")
-    st.session_state.agent_answer = grounded_reply(question, facts)
-    st.write(st.session_state.agent_answer)
+def _agent(
+    index: int,
+    section: Section,
+    facts: dict,
+    holder: dict,
+    n_sections: int,
+    nxt: str | None,
+) -> None:
+    st.subheader("Agent")
+    st.write("The reply uses only this section's chart. Press Enter or Ask.")
+    if not section.final:
+        if st.button("Show me", key=f"show_{section.id}"):
+            _remember(section.id)
+            st.session_state[f"a_{section.id}"] = f"Here's the point of this section: {section.insight}"
+            _open_next(index, n_sections, nxt, holder)
+    with st.form(f"agent_{section.id}"):
+        st.text_input("Question", key=f"q_{section.id}")
+        submitted = st.form_submit_button("Ask")
+    if submitted:
+        question = str(st.session_state.get(f"q_{section.id}") or "")
+        reply = section_reply(question, section.id, facts)
+        if not section.final and matches_insight(question, reply, section):
+            _remember(section.id)
+            reply = f"{reply} That's the point of this section."
+            _open_next(index, n_sections, nxt, holder)
+        st.session_state[f"a_{section.id}"] = reply
+    answer = st.session_state.get(f"a_{section.id}")
+    if answer:
+        st.write(answer)
 
 
 main()

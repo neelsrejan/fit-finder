@@ -16,6 +16,15 @@ from fit_finder.model.features import add_features, item_reference
 from fit_finder.model.split import assign_split
 from fit_finder.page.answer import answer
 from fit_finder.page.load import default_assumptions, readout
+from fit_finder.page.walk import (
+    build_sections,
+    close_enough,
+    matches_insight,
+    metric,
+    money,
+    rate,
+    section_reply,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 PROXY = "proxy return rate (bad-fit reviews: small or large)"
@@ -176,24 +185,134 @@ def test_confusion_heatmap_colors_by_row_share_and_prints_counts():
     assert heat.colorbar.title.text == "Row share"
 
 
-def test_the_agent_form_keeps_the_typed_question(monkeypatch):
+def _page_facts():
+    scores = pd.read_csv(ROOT / "docs" / "metrics" / "replay_scores.csv")
+    bundle = {
+        "metrics": json.loads((ROOT / "docs" / "metrics" / "size_model.json").read_text()),
+        "confusion": json.loads((ROOT / "docs" / "metrics" / "confusion.json").read_text()),
+        "importance": json.loads((ROOT / "docs" / "metrics" / "importance.json").read_text()),
+        "quality": json.loads((ROOT / "docs" / "metrics" / "data_quality.json").read_text()),
+        "scores": scores,
+    }
+    return readout(bundle, 0.5, default_assumptions())
+
+
+def _visible(app) -> str:
+    chunks = []
+    for block in (app.markdown, app.header, app.subheader, app.text, app.button):
+        for item in block:
+            chunks.append(str(getattr(item, "value", None) or getattr(item, "label", None) or ""))
+    return "\n".join(chunks)
+
+
+def test_numbers_are_formatted_and_later_sections_stay_in_the_reply_scope():
+    assert money(14257.932446) == "$14,258"
+    assert rate(0.25342886) == "25.3%"
+    assert metric(0.6923159576393992) == "0.6923"
+    facts = _page_facts()
+    sections = build_sections(facts)
+    assert [section.title for section in sections] == [
+        "Data quality",
+        "Data explorer",
+        "Models",
+        "Confusion matrix",
+        "Feature importance",
+        "Assumptions",
+        "A/B/C design mock",
+        "Recommendation",
+    ]
+    rollout = sections[-1]
+    assert rollout.final
+    assert "$14,258" in rollout.insight
+    assert "$4,173" in rollout.insight
+    assert "25.3%" in rollout.insight
+    assert "28.2%" in rollout.insight
+    assert "Roll out the group B fit warning" in rollout.insight
+    blob = []
+    for section in sections:
+        blob.extend([section.intro, section.how, section.insight])
+        blob.append(section_reply("What is the weather today?", section.id, facts))
+        blob.append(section_reply("What should we roll out?", section.id, facts))
+        if not section.final:
+            for token in section.all_of + section.any_of:
+                if re.fullmatch(r"\d+(?:\.\d+)?", token):
+                    assert token not in section.how
+                    assert token not in section.intro
+    text = "\n".join(blob)
+    assert "14257.932" not in text
+    assert "0.253428" not in text
+    assert re.search(r"\d+\.\d{5,}", text) is None
+    quality = sections[0]
+    weather = section_reply("What is the weather today?", quality.id, facts)
+    assert not matches_insight("What is the weather today?", weather, quality)
+    assert "14,258" not in weather
+    close = section_reply("Is ModCloth missing weight?", quality.id, facts)
+    assert matches_insight("Is ModCloth missing weight?", close, quality)
+    assert "100.0%" in close
+    assert "15.6%" in close
+    replay = sections[6]
+    assert not close_enough("about 25.3 percent", replay)
+    assert close_enough("group B is 25.3%", replay)
+    assert matches_insight("paraphrase without the keywords", "still no", quality, judge=lambda _blob, _insight: True)
+    assert not matches_insight(
+        "paraphrase without the keywords",
+        "still no",
+        quality,
+        judge=lambda _blob, _insight: (_ for _ in ()).throw(RuntimeError("down")),
+    )
+
+
+def test_show_me_unlocks_the_next_section_and_hides_the_rest(monkeypatch):
     pytest.importorskip("streamlit")
     from streamlit.testing.v1 import AppTest
 
     monkeypatch.delenv("GROQ_API_KEY", raising=False)
-    app = AppTest.from_file(str(ROOT / "app" / "streamlit_app.py"), default_timeout=60)
+    app = AppTest.from_file(str(ROOT / "app" / "streamlit_app.py"), default_timeout=90)
     app.run()
     assert not app.exception, app.exception
-    app.text_input[0].set_value("Should we turn on fit warnings?")
-    app.button[0].click().run()
+    text = _visible(app)
+    assert "Data quality" in text
+    assert "How to read this" in text
+    assert "Data explorer" not in text
+    assert "Models" not in text
+    assert "Recommendation" not in text
+    assert "A/B/C design mock" not in text
+    assert "ModCloth is missing weight" not in text
+    show = next(button for button in app.button if button.label == "Show me")
+    show.click().run()
     assert not app.exception, app.exception
-    text = " ".join(block.value for block in list(app.markdown) + list(app.text))
-    assert "Turn on fit warnings" in text
-    assert "What is the proxy return rate for each group?" not in text or "Turn on fit warnings" in text
+    opened = _visible(app)
+    assert "ModCloth is missing weight" in opened
+    assert "100.0%" in opened
+    assert "15.6%" in opened
+    assert "Data explorer" in opened
+    assert "Models" not in opened
+    assert "Recommendation" not in opened
+
+
+def test_a_close_answer_unlocks_and_an_unrelated_question_does_not(monkeypatch):
+    pytest.importorskip("streamlit")
+    from streamlit.testing.v1 import AppTest
+
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    app = AppTest.from_file(str(ROOT / "app" / "streamlit_app.py"), default_timeout=90)
     app.run()
     assert not app.exception, app.exception
-    again = " ".join(block.value for block in list(app.markdown) + list(app.text))
-    assert "Turn on fit warnings" in again
+    app.text_input[0].set_value("What is the weather today?")
+    ask = next(button for button in app.button if button.label == "Ask")
+    ask.click().run()
+    assert not app.exception, app.exception
+    text = _visible(app)
+    assert "Data explorer" not in text
+    assert "ModCloth is missing weight" not in text
+    app.text_input[0].set_value("ModCloth is missing weight on 100% of reviews")
+    ask = next(button for button in app.button if button.label == "Ask")
+    ask.click().run()
+    assert not app.exception, app.exception
+    opened = _visible(app)
+    assert "Data explorer" in opened
+    assert "100.0%" in opened
+    assert "Models" not in opened
 
 
 def test_the_agent_stays_on_the_page_numbers():
