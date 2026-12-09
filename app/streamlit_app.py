@@ -19,7 +19,18 @@ from fit_finder.events.replay import PROXY_LABEL
 from fit_finder.events.savings import ASSUMPTION_LABEL
 from fit_finder.page.charts import confusion_figure
 from fit_finder.page.load import default_assumptions, load_bundle, readout
-from fit_finder.page.walk import Section, build_sections, matches_insight, metric, rate, section_reply
+from fit_finder.page.walk import (
+    Section,
+    build_sections,
+    matches_insight,
+    metric,
+    plain_feature,
+    plain_model,
+    precise,
+    rate,
+    rating_line,
+    section_reply,
+)
 
 NAVY = "#0B3A5B"
 INK = "#1C2830"
@@ -28,17 +39,6 @@ GRAY = "#9BB4C4"
 
 # Headings, in page order: Data quality, Data explorer, Models, Confusion matrix,
 # Feature importance, Assumptions, A/B/C design mock, Recommendation.
-_PLAIN_FEATURES = {
-    "height_in": "height",
-    "weight_lbs": "weight",
-    "age": "age",
-    "bust_band": "bust",
-    "cup": "cup",
-    "size_index": "size",
-    "body_type": "body type",
-    "rented_for": "rented for",
-    "category": "category",
-}
 
 _STYLE = """
 <style>
@@ -52,12 +52,12 @@ _STYLE = """
 """
 
 
-def _chart(fig: go.Figure) -> go.Figure:
+def _chart(fig: go.Figure, margin: dict | None = None) -> go.Figure:
     fig.update_layout(
         paper_bgcolor=PAPER,
         plot_bgcolor=PAPER,
         font=dict(color=INK),
-        margin=dict(l=40, r=20, t=48, b=40),
+        margin=margin or dict(l=40, r=20, t=48, b=40),
     )
     return fig
 
@@ -179,7 +179,7 @@ def _quality(facts: dict) -> None:
             rows.append(
                 {
                     "Retailer": block["retailer"],
-                    "Measurement": _PLAIN_FEATURES.get(feature, feature),
+                    "Measurement": plain_feature(feature),
                     "Missing share": share,
                 }
             )
@@ -192,10 +192,17 @@ def _quality(facts: dict) -> None:
             x=group["Measurement"],
             y=group["Missing share"],
             marker_color=color,
-            hovertemplate="%{x}<br>%{fullData.name}<br>%{y:.1%}<extra></extra>",
+            customdata=[rate(value) for value in group["Missing share"]],
+            hovertemplate="%{x}<br>%{fullData.name}<br>%{customdata}<extra></extra>",
         )
-    figure.update_layout(barmode="group", yaxis_tickformat=".0%", yaxis_title="Missing share", xaxis_title="Measurement")
-    st.plotly_chart(_chart(figure), use_container_width=True)
+    figure.update_layout(
+        barmode="group",
+        yaxis_tickformat=".0%",
+        yaxis_title="Missing share",
+        xaxis_title="Measurement",
+        xaxis=dict(automargin=True, tickangle=-25),
+    )
+    st.plotly_chart(_chart(figure, margin=dict(l=40, r=20, t=48, b=120)), use_container_width=True)
 
 
 def _explorer(facts: dict) -> None:
@@ -211,26 +218,31 @@ def _explorer(facts: dict) -> None:
 def _models(facts: dict) -> None:
     names = ["majority", "logistic", "lightgbm"]
     losses = [float(facts["test"][name]["log_loss"]) for name in names]
-    labels = [metric(value) for value in losses]
     figure = go.Figure(
         go.Bar(
-            x=names,
+            x=[plain_model(name) for name in names],
             y=losses,
-            text=labels,
+            text=[metric(value) for value in losses],
+            customdata=[precise(value) for value in losses],
             textposition="outside",
             marker_color=NAVY,
-            hovertemplate="%{x}<br>Test log loss %{text}<extra></extra>",
+            hovertemplate="%{x}<br>Test log loss %{customdata}<extra></extra>",
         )
     )
-    figure.update_layout(yaxis_title="Test log loss", xaxis_title="Model", yaxis_tickformat=".4f")
-    st.plotly_chart(_chart(figure), use_container_width=True)
+    figure.update_layout(
+        yaxis_title="Test log loss",
+        xaxis_title="Model",
+        yaxis_tickformat=".2f",
+        xaxis=dict(automargin=True),
+    )
+    st.plotly_chart(_chart(figure, margin=dict(l=40, r=20, t=48, b=80)), use_container_width=True)
 
 
 def _confusion(facts: dict) -> None:
     report = facts["confusion"]
     labels = list(report["classes"])
     for name in ("majority", "logistic"):
-        st.subheader(name.capitalize())
+        st.subheader(plain_model(name))
         st.plotly_chart(
             confusion_figure(report["models"][name]["matrix"], labels),
             use_container_width=True,
@@ -239,25 +251,26 @@ def _confusion(facts: dict) -> None:
 
 def _importance(facts: dict) -> None:
     frame = pd.DataFrame(facts["importance"])
-    labels = [metric(float(value)) for value in frame["log_loss_increase"]]
+    increases = [float(value) for value in frame["log_loss_increase"]]
     figure = go.Figure(
         go.Bar(
-            x=frame["log_loss_increase"],
-            y=frame["feature"],
+            x=increases,
+            y=[plain_feature(str(name)) for name in frame["feature"]],
             orientation="h",
-            text=labels,
+            text=[metric(value) for value in increases],
+            customdata=[precise(value) for value in increases],
             textposition="outside",
             marker_color=NAVY,
-            hovertemplate="%{y}<br>Increase %{text}<extra></extra>",
+            hovertemplate="%{y}<br>Increase %{customdata}<extra></extra>",
         )
     )
     figure.update_layout(
         xaxis_title="Increase in log loss",
-        yaxis_title="Feature",
-        xaxis_tickformat=".4f",
-        yaxis=dict(autorange="reversed"),
+        yaxis_title="Input",
+        xaxis_tickformat=".2f",
+        yaxis=dict(autorange="reversed", automargin=True),
     )
-    st.plotly_chart(_chart(figure), use_container_width=True)
+    st.plotly_chart(_chart(figure, margin=dict(l=40, r=60, t=48, b=40)), use_container_width=True)
 
 
 def _assumptions(facts: dict) -> None:
@@ -267,13 +280,8 @@ def _assumptions(facts: dict) -> None:
     st.number_input("Order volume", min_value=0.0, step=1000.0, format="%.0f", key="knob_orders")
     st.number_input("Average item price ($)", min_value=0.0, step=1.0, format="%.0f", key="knob_price")
     st.number_input("Lost-sale share", min_value=0.0, max_value=1.0, step=0.05, format="%.2f", key="knob_lost")
-    gap = facts["rating_gap"]
-    fit_mean = facts["fit_mean_rating"]
-    bad_mean = facts["bad_fit_mean_rating"]
-    if isinstance(gap, float) and isinstance(fit_mean, float) and isinstance(bad_mean, float):
-        st.write(
-            f"Rent the Runway mean rating: fit {fit_mean:.2f}, bad fit {bad_mean:.2f}, gap {gap:.2f}."
-        )
+    if rating_line(facts):
+        st.write(f"Rent the Runway ratings: {rating_line(facts)}.")
 
 
 def _replay(facts: dict) -> None:

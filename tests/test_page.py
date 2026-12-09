@@ -22,6 +22,7 @@ from fit_finder.page.walk import (
     matches_insight,
     metric,
     money,
+    precise,
     rate,
     section_reply,
 )
@@ -208,7 +209,12 @@ def _visible(app) -> str:
 def test_numbers_are_formatted_and_later_sections_stay_in_the_reply_scope():
     assert money(14257.932446) == "$14,258"
     assert rate(0.25342886) == "25.3%"
-    assert metric(0.6923159576393992) == "0.6923"
+    assert rate(1.0) == "100%"
+    assert rate(0.35) == "35%"
+    assert metric(0.6923159576393992) == "0.69"
+    assert metric(0.7903777431110773) == "0.79"
+    assert metric(0.06540683469460577) == "0.07"
+    assert precise(0.6923159576393992) == "0.6923"
     facts = _page_facts()
     sections = build_sections(facts)
     assert [section.title for section in sections] == [
@@ -248,8 +254,31 @@ def test_numbers_are_formatted_and_later_sections_stay_in_the_reply_scope():
     assert "14,258" not in weather
     close = section_reply("Is ModCloth missing weight?", quality.id, facts)
     assert matches_insight("Is ModCloth missing weight?", close, quality)
-    assert "100.0%" in close
+    assert "100%" in close
+    assert "100.0%" not in close
     assert "15.6%" in close
+    models, confusion, importance, assumptions, replay = sections[2:7]
+    assert "Logistic regression" in models.insight
+    assert 'Always guess "fit"' in models.insight
+    assert "0.69" in models.insight and "0.79" in models.insight
+    assert "majority" not in models.insight.lower()
+    assert "what the shopper actually said" in confusion.intro
+    assert "what the model guessed" in confusion.intro
+    assert "diagonal" in confusion.intro.lower()
+    assert close_enough("majority recall for small is zero", confusion)
+    assert close_enough('always guess "fit" has recall for small of 0.00', confusion)
+    assert "Share of past reviews saying this item runs large" in importance.insight
+    assert "0.07" in importance.insight
+    assert "item_p_large" not in importance.insight
+    assert close_enough("item_p_large is first", importance)
+    assert close_enough("Share of past reviews saying this item runs large is first", importance)
+    assert "9.3 vs 8.5, a gap of 0.8 points" in assumptions.insight
+    assert "error bars (range where the true rate likely falls)" in replay.how
+    assert "Wilson" not in replay.intro + replay.how
+    for section in sections:
+        visible = section.intro + section.how + section.insight
+        for code in ("item_p_large", "item_p_small", "height_in", "weight_lbs", "Wilson"):
+            assert code not in visible
     replay = sections[6]
     assert not close_enough("about 25.3 percent", replay)
     assert close_enough("group B is 25.3%", replay)
@@ -283,7 +312,8 @@ def test_show_me_unlocks_the_next_section_and_hides_the_rest(monkeypatch):
     assert not app.exception, app.exception
     opened = _visible(app)
     assert "ModCloth is missing weight" in opened
-    assert "100.0%" in opened
+    assert "100%" in opened
+    assert "100.0%" not in opened
     assert "15.6%" in opened
     assert "Data explorer" in opened
     assert "Models" not in opened
@@ -311,7 +341,8 @@ def test_a_close_answer_unlocks_and_an_unrelated_question_does_not(monkeypatch):
     assert not app.exception, app.exception
     opened = _visible(app)
     assert "Data explorer" in opened
-    assert "100.0%" in opened
+    assert "100%" in opened
+    assert "100.0%" not in opened
     assert "Models" not in opened
 
 
