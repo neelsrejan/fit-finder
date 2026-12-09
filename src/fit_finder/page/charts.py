@@ -30,7 +30,10 @@ def confusion_figure(matrix: list[list[float]], labels: list[str]) -> go.Figure:
             zmax=1,
             showscale=True,
             colorbar=dict(title="Row share", tickformat=".0%"),
-            hovertemplate="True %{y}<br>Predicted %{x}<br>Count %{text}<br>Row share %{z:.1%}<extra></extra>",
+            hovertemplate=(
+                "Shopper said %{y}<br>Model guessed %{x}<br>Count %{text}"
+                "<br>Share of this row %{z:.0%}<extra></extra>"
+            ),
         )
     )
     figure.update_layout(
@@ -38,8 +41,8 @@ def confusion_figure(matrix: list[list[float]], labels: list[str]) -> go.Figure:
         plot_bgcolor=PAPER,
         font=dict(color=INK),
         margin=dict(l=40, r=20, t=30, b=40),
-        xaxis_title="Predicted",
-        yaxis_title="True",
+        xaxis_title="What the model guessed",
+        yaxis_title="What the shopper said",
         yaxis=dict(autorange="reversed"),
     )
     return figure

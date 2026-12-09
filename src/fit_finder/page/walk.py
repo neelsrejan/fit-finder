@@ -20,17 +20,65 @@ def money(value: float) -> str:
 
 
 def rate(value: float) -> str:
-    return f"{float(value) * 100:.1f}%"
+    text = f"{float(value) * 100:.1f}"
+    if text.endswith(".0"):
+        text = text[:-2]
+    return f"{text}%"
 
 
 def metric(value: float) -> str:
-    """Two to four decimal places, without a tail of zeros."""
-    text = f"{float(value):.4f}".rstrip("0").rstrip(".")
-    if "." not in text:
-        return text + ".00"
-    if len(text.split(".")[1]) < 2:
-        return f"{float(value):.2f}"
-    return text
+    """Two decimals for the numbers a student reads."""
+    return f"{float(value):.2f}"
+
+
+def precise(value: float) -> str:
+    """Four decimals for a hover, when the bar label is rounded."""
+    return f"{float(value):.4f}"
+
+
+PLAIN_MODELS = {
+    "majority": 'Always guess "fit"',
+    "logistic": "Logistic regression",
+    "lightgbm": "Boosted trees (LightGBM)",
+}
+
+PLAIN_FEATURES = {
+    "height_in": "Shopper height (inches)",
+    "weight_lbs": "Shopper weight (pounds)",
+    "age": "Shopper age",
+    "bust_band": "Bust band (inches)",
+    "cup": "Cup size",
+    "size_index": "Size the shopper chose",
+    "body_type": "Body type",
+    "rented_for": "Occasion",
+    "category": "Item category",
+    "item_p_large": "Share of past reviews saying this item runs large",
+    "item_p_small": "Share of past reviews saying this item runs small",
+    "user_p_large": "Share of this shopper's past reviews saying the item ran large",
+    "user_p_small": "Share of this shopper's past reviews saying the item ran small",
+    "size_vs_item_median": "How this size compares with the item's usual size",
+    "source": "Which retailer",
+    "item_n": "How many reviews this item has",
+}
+
+ERROR_BARS = "error bars (range where the true rate likely falls)"
+
+
+def plain_model(name: str) -> str:
+    return PLAIN_MODELS.get(name, name)
+
+
+def plain_feature(name: str) -> str:
+    return PLAIN_FEATURES.get(name, name)
+
+
+def rating_line(facts: dict) -> str:
+    gap = facts.get("rating_gap")
+    fit_mean = facts.get("fit_mean_rating")
+    bad_mean = facts.get("bad_fit_mean_rating")
+    if not all(isinstance(value, float) for value in (gap, fit_mean, bad_mean)):
+        return ""
+    return f"{fit_mean:.1f} vs {bad_mean:.1f}, a gap of {gap:.1f} points"
 
 
 def count(value: float) -> str:
@@ -46,6 +94,7 @@ class Section:
     insight: str
     all_of: tuple[str, ...]
     any_of: tuple[str, ...]
+    one_of: tuple[str, ...] = ()
     final: bool = False
 
 
@@ -71,9 +120,10 @@ def build_sections(facts: dict) -> list[Section]:
     small_recall = float(majority["small"]["recall"])
     large_recall = float(majority["large"]["recall"])
     top = facts["importance"][0]
+    top_name = plain_feature(str(top["feature"]))
+    top_increase = float(top["log_loss_increase"])
     cost = float(facts["assumptions"]["cost_per_return"])
-    gap = facts["rating_gap"]
-    gap_text = f"{float(gap):.2f}" if isinstance(gap, float) else "unavailable"
+    stars = rating_line(facts) or "unavailable"
     arm_a = facts["arms"]["A"]
     arm_b = facts["arms"]["B"]
     arm_c = facts["arms"]["C"]
@@ -127,30 +177,33 @@ def build_sections(facts: dict) -> list[Section]:
                 "Compare the three heights."
             ),
             insight=(
-                f"Logistic is the chosen model because its test log loss is the lowest, {metric(losses['logistic'])}, "
-                f"versus {metric(losses['majority'])} for the majority model."
+                f"{plain_model('logistic')} is the chosen model because its test log loss is the lowest, "
+                f"{metric(losses['logistic'])}, versus {metric(losses['majority'])} for {plain_model('majority')}."
             ),
             all_of=("logistic", "log loss"),
-            any_of=("lowest", "chosen", f"{losses['logistic']:.2f}", metric(losses["logistic"])),
+            any_of=("lowest", "chosen", metric(losses["logistic"]), precise(losses["logistic"])),
         ),
         Section(
             id="confusion",
             title="Confusion matrix",
             intro=(
-                "A confusion matrix lines up the true label against the label the model predicted. "
-                "Recall is the share of a true label that the model caught."
+                "This is a grid. Each row is what the shopper actually said, and each column is what the model guessed. "
+                "A square on the diagonal means the guess was right. "
+                "Recall is the share of shoppers who said a word that the model also guessed."
             ),
             how=(
-                "There are two matrices: majority and logistic. "
-                "The number in a square is a count. The color is that count divided by the row total, "
-                "so a darker square is a larger share of that row. Compare where the dark squares sit."
+                f"There are two grids: {plain_model('majority')} and {plain_model('logistic')}. "
+                "The number in a square is how many reviews landed there. "
+                "The color is that count divided by the row, so a darker square is a larger share of that row. "
+                "Compare where the dark squares sit."
             ),
             insight=(
-                f"The majority model's recall for small is {metric(small_recall)} "
-                f"and for large is {metric(large_recall)}. It never catches those two labels."
+                f"{plain_model('majority')} has a recall for small of {metric(small_recall)} "
+                f"and for large of {metric(large_recall)}. It never catches those two labels."
             ),
-            all_of=("majority", "recall", "small"),
+            all_of=("recall", "small"),
             any_of=("0.00", "0", "zero", "never", "none"),
+            one_of=("majority", "always guess"),
         ),
         Section(
             id="importance",
@@ -163,10 +216,11 @@ def build_sections(facts: dict) -> list[Section]:
                 "Each bar is one input. The length is the increase in log loss. Compare the lengths."
             ),
             insight=(
-                f"{top['feature']} is first. Shuffling it raises log loss by {metric(float(top['log_loss_increase']))}."
+                f"{top_name} is first. Shuffling it raises log loss by {metric(top_increase)}."
             ),
-            all_of=(str(top["feature"]),),
-            any_of=("top", "first", "highest", f"{float(top['log_loss_increase']):.3f}"),
+            all_of=(),
+            any_of=("top", "first", "highest", metric(top_increase), f"{top_increase:.3f}", precise(top_increase)),
+            one_of=(str(top["feature"]), top_name),
         ),
         Section(
             id="assumptions",
@@ -181,7 +235,7 @@ def build_sections(facts: dict) -> list[Section]:
             ),
             insight=(
                 f"The cost per return is {money(cost)}, and it is an assumption, not measured. "
-                f"The only measured satisfaction number is the Rent the Runway rating gap of {gap_text}."
+                f"The only measured satisfaction number is the Rent the Runway rating: {stars}."
             ),
             all_of=("assumption",),
             any_of=(f"{cost:.0f}", "not measured"),
@@ -192,13 +246,13 @@ def build_sections(facts: dict) -> list[Section]:
             intro=(
                 "An A/B test splits live shoppers into groups and compares what they do. "
                 "This design mock instead replays reviews that already happened, so it is not live traffic. "
-                "A Wilson 95% interval is a range that would contain the rate about 95 times out of 100 "
-                "if the replay were repeated. A warning fires when the model's chance of small plus its "
-                "chance of large is at least 0.50."
+                f"The whiskers are {ERROR_BARS}. "
+                "A warning fires when the model's chance of small plus its chance of large is at least 0.50."
             ),
             how=(
-                f"Each bar is one group's {label}. The whisker is the Wilson interval. "
-                "A sends no warning, B warns from the logistic model, and C warns from LightGBM. "
+                f"Each bar is one group's {label}. The whiskers are {ERROR_BARS}. "
+                f"A sends no warning, B warns from {plain_model('logistic')}, "
+                f"and C warns from {plain_model('lightgbm')}. "
                 "Compare the bar heights and the whiskers."
             ),
             insight=(
@@ -241,9 +295,11 @@ def _contains(text: str, token: str) -> bool:
 
 
 def close_enough(text: str, section: Section) -> bool:
-    if not section.all_of:
+    if not section.all_of and not section.one_of:
         return False
-    if not all(_contains(text, token) for token in section.all_of):
+    if section.one_of and not any(_contains(text, token) for token in section.one_of):
+        return False
+    if section.all_of and not all(_contains(text, token) for token in section.all_of):
         return False
     if not section.any_of:
         return True
@@ -320,7 +376,7 @@ def _blank() -> str:
 
 def _quality_reply(question: str, facts: dict, section: Section) -> str:
     lowered = question.lower()
-    if re.search(r"\bweight\b", lowered) or "weight_lbs" in lowered:
+    if re.search(r"\bweight\b", lowered) or "weight_lbs" in lowered or "shopper weight" in lowered:
         return section.insight
     features = {
         "height": "height_in",
@@ -333,11 +389,12 @@ def _quality_reply(question: str, facts: dict, section: Section) -> str:
         "category": "category",
     }
     for word, key in features.items():
-        if re.search(rf"\b{word}\b", lowered):
+        label = plain_feature(key)
+        if re.search(rf"\b{word}\b", lowered) or key in lowered or label.lower() in lowered:
             parts = []
             for block in facts["quality"]["by_source"].values():
-                parts.append(f"{block['retailer']} is at {rate(block['missing_share'][key])} for {word}")
-            return "Missing share for " + word + ": " + "; ".join(parts) + "."
+                parts.append(f"{block['retailer']} is at {rate(block['missing_share'][key])} for {label}")
+            return f"Missing share for {label}: " + "; ".join(parts) + "."
     return (
         "This chart shows the share of reviews missing each measurement, "
         "split between Rent the Runway and ModCloth. Name a measurement."
@@ -364,59 +421,69 @@ def _models_reply(question: str, facts: dict, section: Section) -> str:
         return section.insight
     if "accuracy" in lowered:
         parts = [
-            f"{name} {metric(facts['test'][name]['accuracy'])}"
+            f"{plain_model(name)} {metric(facts['test'][name]['accuracy'])}"
             for name in ("majority", "logistic", "lightgbm")
         ]
         return "Test accuracy is " + ", ".join(parts) + ". Accuracy is the share of reviews where the top word was right."
-    if "lightgbm" in lowered:
-        return f"LightGBM test log loss is {metric(facts['test']['lightgbm']['log_loss'])}."
-    if re.search(r"\bmajority\b", lowered):
-        return f"The majority model's test log loss is {metric(facts['test']['majority']['log_loss'])}."
+    if "lightgbm" in lowered or "boosted trees" in lowered:
+        return f"{plain_model('lightgbm')} test log loss is {metric(facts['test']['lightgbm']['log_loss'])}."
+    if re.search(r"\bmajority\b", lowered) or "always guess" in lowered:
+        return f"{plain_model('majority')} test log loss is {metric(facts['test']['majority']['log_loss'])}."
     if "calibrat" in lowered:
         return "Calibration means a stated chance of 70% should be right about 70% of the time."
     return (
-        "This chart compares test log loss for the majority model, logistic, and LightGBM. "
-        "A lower bar means the probabilities sit closer to the true word."
+        f"This chart compares test log loss for {plain_model('majority')}, {plain_model('logistic')}, "
+        f"and {plain_model('lightgbm')}. A lower bar means the probabilities sit closer to the true word."
     )
+
+
+def _mentions_always_guess(lowered: str) -> bool:
+    return bool(re.search(r"\bmajority\b", lowered) or "always guess" in lowered)
 
 
 def _confusion_reply(question: str, facts: dict, section: Section) -> str:
     lowered = question.lower()
-    if re.search(r"\bmajority\b", lowered) and re.search(r"\b(recall|small|large|catch|zero|never)\b", lowered):
+    if _mentions_always_guess(lowered) and re.search(r"\b(recall|small|large|catch|zero|never)\b", lowered):
         return section.insight
     if "logistic" in lowered and "recall" in lowered:
         per_class = facts["confusion"]["models"]["logistic"]["per_class"]
         return (
-            "Logistic recall is "
+            f"{plain_model('logistic')} recall is "
             + ", ".join(f"{name} {metric(float(per_class[name]['recall']))}" for name in ("small", "fit", "large"))
             + "."
         )
-    if "confusion" in lowered or "matrix" in lowered:
-        return (
-            "A confusion matrix lines the true label up against the predicted label. "
-            "These two charts are the majority model and the logistic model."
-        )
-    if re.search(r"\brecall\b", lowered):
-        return "Recall is the share of a true label that the model caught. The two charts are majority and logistic."
-    return (
-        "This section shows a confusion matrix for the majority model and one for logistic. "
-        "The number in a square is a count and the color is the row share."
+    grid = (
+        "Each row is what the shopper actually said, and each column is what the model guessed. "
+        "A square on the diagonal means the guess was right. "
+        f"The two grids are {plain_model('majority')} and {plain_model('logistic')}."
     )
+    if "confusion" in lowered or "matrix" in lowered or "grid" in lowered or "diagonal" in lowered:
+        return grid
+    if re.search(r"\brecall\b", lowered):
+        return (
+            "Recall is the share of shoppers who said a word that the model also guessed. "
+            f"The two grids are {plain_model('majority')} and {plain_model('logistic')}."
+        )
+    return grid
 
 
 def _importance_reply(question: str, facts: dict, section: Section) -> str:
     lowered = question.lower()
     top = facts["importance"][0]
+    top_plain = plain_feature(str(top["feature"])).lower()
     asks_winner = bool(
         re.search(r"\b(top|first|highest|most|important|biggest|largest)\b", lowered)
         or top["feature"].lower() in lowered
+        or top_plain in lowered
         or ("which" in lowered and "feature" in lowered)
     )
     if asks_winner:
         return section.insight
     for row in facts["importance"]:
-        if row["feature"].lower() in lowered:
-            return f"Shuffling {row['feature']} raises log loss by {metric(float(row['log_loss_increase']))}."
+        code = str(row["feature"])
+        label = plain_feature(code)
+        if code.lower() in lowered or label.lower() in lowered:
+            return f"Shuffling {label} raises log loss by {metric(float(row['log_loss_increase']))}."
     if "permutation" in lowered or "importance" in lowered:
         return (
             "Permutation importance shuffles one input and measures how much log loss rises. "
@@ -435,10 +502,7 @@ def _assumptions_reply(question: str, facts: dict, section: Section) -> str:
         fit_mean = facts["fit_mean_rating"]
         bad_mean = facts["bad_fit_mean_rating"]
         if isinstance(gap, float) and isinstance(fit_mean, float) and isinstance(bad_mean, float):
-            return (
-                f"Rent the Runway fit reviews average {fit_mean:.2f} stars and bad-fit reviews average "
-                f"{bad_mean:.2f}. The gap is {gap:.2f}."
-            )
+            return f"Rent the Runway ratings: {rating_line(facts)}."
         return "The rating gap is not in this build."
     if "follow" in lowered:
         return f"The follow rate knob is {rate(knobs['follow_rate'])}."
@@ -465,23 +529,21 @@ def _replay_reply(question: str, facts: dict, section: Section) -> str:
     arms = facts["arms"]
     mentions_b = _mentions_group_b(lowered)
     compares = bool(re.search(r"\b(lower|lowest|compare|versus|vs|which|better)\b", lowered))
-    if "wilson" in lowered and mentions_b:
+    asks_bars = "wilson" in lowered or "error bar" in lowered
+    if asks_bars and mentions_b:
         arm = arms["B"]
         return (
             f"Group B {label} is {rate(arm['proxy_return_rate'])}. "
-            f"The Wilson 95% interval runs from {rate(arm['wilson_low'])} to {rate(arm['wilson_high'])}."
+            f"The {ERROR_BARS} run from {rate(arm['wilson_low'])} to {rate(arm['wilson_high'])}."
         )
     if re.search(r"\bgroup a\b", lowered) and not mentions_b and not compares:
         return f"Group A sends no warning. Its {label} is {rate(arms['A']['proxy_return_rate'])}."
     if re.search(r"\bgroup c\b", lowered) and not mentions_b and not compares:
         return (
-            f"Group C warns from LightGBM. Its {label} is {rate(arms['C']['proxy_return_rate'])}."
+            f"Group C warns from {plain_model('lightgbm')}. Its {label} is {rate(arms['C']['proxy_return_rate'])}."
         )
-    if "wilson" in lowered and not mentions_b:
-        return (
-            "A Wilson 95% interval is a range that would contain the rate about 95 times out of 100 "
-            "if the replay were repeated. The whiskers draw that range."
-        )
+    if asks_bars and not mentions_b:
+        return f"The whiskers are {ERROR_BARS}."
     if "a/b" in lowered and not mentions_b and not compares:
         return (
             "An A/B test splits live shoppers into groups. "
@@ -493,7 +555,7 @@ def _replay_reply(question: str, facts: dict, section: Section) -> str:
         )
     return (
         f"This chart shows the {label} for groups A, B, and C. "
-        f"The whiskers are Wilson 95% intervals. {facts['banner']}."
+        f"The whiskers are {ERROR_BARS}. {facts['banner']}."
     )
 
 
